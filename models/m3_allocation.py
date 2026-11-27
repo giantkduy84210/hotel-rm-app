@@ -85,13 +85,16 @@ def run(con, params: dict) -> dict:
 
     # rates by season of each night
     rate_cache: dict = {}
+    # fallback = mean of all known transient rates for this hotel+season
+    _all_rates = _transient_rates(con, hotel, "Shoulder")
+    _fallback_rate = float(np.mean(list(_all_rates.values()))) if _all_rates else 80.0
     types = sorted(K)
 
     def rate_for(t: str, d: pd.Timestamp) -> float:
         key = int(d.strftime("%Y%m%d"))
         season = con.execute("SELECT Season FROM dim_date WHERE DateKey = ?", [key]).fetchone()[0]
         if (t, season) not in rate_cache:
-            rate_cache[(t, season)] = _transient_rates(con, hotel, season).get(t, 80.0)
+            rate_cache[(t, season)] = _transient_rates(con, hotel, season).get(t, _fallback_rate)
         return rate_cache[(t, season)]
 
     prob = pulp.LpProblem("allocation", pulp.LpMaximize)

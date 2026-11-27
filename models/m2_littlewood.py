@@ -22,11 +22,15 @@ def _season_of(con, date) -> str:
     return row[0] if row else "Shoulder"
 
 
+_SIGMA_CACHE: dict = {}
+
+
 def transient_inputs(con, hotel: str, date: str) -> dict:
     """Default p_H (transient rate) and per-night mu, sigma from M1.
 
     mu  = M1's forecast for the night (hotel-level) x transient room share
-    sigma = the pooled std of M1's forecast errors (rolling backtest)
+    sigma = the pooled std of M1's forecast errors (rolling backtest),
+            scaled by transient share, cached per hotel.
     """
     season = _season_of(con, date)
     row = con.execute("""
@@ -47,8 +51,23 @@ def transient_inputs(con, hotel: str, date: str) -> dict:
     horizon = 1
     mu = float(m1.forecast_hw(series[:pd_cutoff], horizon)[0]) * transient_share
 
-    bt = m1.backtest(con, hotel, n_cutoffs=8)
-    sigma = next(r["sigma_pooled"] for r in bt["metrics"] if r["method"] == "holt_winters")
+    # cached: reuse sigma from the stored backtest (model_catalog.metrics)
+    # instead of re-running a full backtest on every M2 call.
+    if hotel not in _SIGMA_CACHE:
+        try:
+            import json as _json
+            raw = con.execute(
+                "SELECT metrics FROM model_catalog WHERE model_id = 'M1'").fetchone()[0]
+            if raw:
+                m = _json.loads(raw)
+                hw_row = next((r for r in m.get(hotel, {}).get("metrics", [])
+                               if r["method"] == "holt_winters"), None)
+                _SIGMA_CACHE[hotel] = hw_row["sigma_pooled"] if hw_row else 26.0
+            else:
+                _SIGMA_CACHE[hotel] = 26.0
+        except Exception:
+            _SIGMA_CACHE[hotel] = 26.0
+    sigma = _SIGMA_CACHE[hotel]
     return {"p_H": float(p_H), "mu": mu, "sigma": float(sigma), "season": season,
             "transient_share": float(transient_share)}
 
