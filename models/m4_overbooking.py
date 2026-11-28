@@ -47,7 +47,8 @@ def season_adr(con, hotel: str, season: str) -> float:
     return con.execute("""
         SELECT AVG(f.ADR) FROM fact_room_night f
         JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
-        WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND d.Season = ?""",
+        WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND d.Season = ?
+          AND d.DateKey <= 20170831""",
         [hotel, season]).fetchone()[0]
 
 
@@ -58,15 +59,33 @@ def expected_pi(B: int, C: int, p: float, r: float, c_w: float) -> float:
     return float(r * np.minimum(s, C).dot(pm) - c_w * np.maximum(s - C, 0).dot(pm))
 
 
-def optimal_booking_limit(C: int, p: float, r: float, c_w: float) -> int:
-    """Smallest B >= C with P(S >= C) >= r / (r + c_w)  (S ~ Bin(B, p))."""
+def optimal_booking_limit(C: int, p: float, r: float, c_w: float,
+                          scan_bound: int | None = None) -> tuple[int, bool]:
+    """Smallest B >= C with P(S >= C) >= r / (r + c_w)  (S ~ Bin(B, p)).
+
+    P(S >= C) is monotone increasing in B, so the critical-ratio condition is
+    inverted by binary search over [C, scan_bound], every probe evaluated
+    exactly with scipy.stats.binom.sf (the normal approximation is not needed).
+    Returns (B*, hit_scan_bound): hit_scan_bound is True when no interior
+    optimum exists below the bound -- the tail probability never reaches the
+    critical ratio there, i.e. demand almost never fills the hotel at this
+    arrival rate -- in which case the bound is returned flagged, never
+    presented as a true optimum.
+    """
     ratio = r / (r + c_w)
-    B = C
-    while B < 4 * C:
-        if stats.binom.sf(C - 1, B, p) >= ratio:
-            break
-        B += 1
-    return B
+    bound = max(scan_bound or 20 * C, C + 1)
+    if stats.binom.sf(C - 1, C, p) >= ratio:
+        return C, False
+    if stats.binom.sf(C - 1, bound, p) < ratio:
+        return bound, True
+    lo, hi = C, bound          # condition false at lo, true at hi
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if stats.binom.sf(C - 1, mid, p) >= ratio:
+            hi = mid
+        else:
+            lo = mid
+    return hi, False
 
 
 def run(con, params: dict) -> dict:
@@ -87,9 +106,9 @@ def run(con, params: dict) -> dict:
     r = season_adr(con, hotel, season)
     c_w = cw_mult * r
 
-    # critical-ratio scan: smallest B >= C with P(S >= C) >= r / (r + c_w)
+    # critical-ratio inversion: smallest B >= C with P(S >= C) >= r / (r + c_w)
     ratio = r / (r + c_w)
-    B = optimal_booking_limit(C, p, r, c_w)
+    B, hit_scan_bound = optimal_booking_limit(C, p, r, c_w)
 
     pi_star = expected_pi(B, C, p, r, c_w)
     p_walk = float(stats.binom.sf(C, B, p))
@@ -118,6 +137,7 @@ def run(con, params: dict) -> dict:
         "critical_ratio": round(ratio, 4),
         "B_star": B,
         "overbooking_level": B - C,
+        "hit_scan_bound": bool(hit_scan_bound),
         "expected_profit": round(pi_star, 0),
         "p_walk_at_least_one": round(p_walk, 4),
         "expected_walks": round(e_walk, 2),

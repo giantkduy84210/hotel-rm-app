@@ -6,14 +6,28 @@ The constant-elasticity demand response
 induces
     RevPAR(ADR) = ADR * occ(ADR).
 Goal seeking inverts the curve: find the minimum ADR with RevPAR(ADR) = target
-(Brent's method; well posed for -1 < e < 0). The tornado varies each parameter
-by +/- 20% and reports the resulting required ADR.
+(Brent's method; well posed for -1 < e < 0). When no root is bracketed the run
+returns a structured reason (reachable=False) instead of raising, so the
+interface can explain the target in plain language and keep the last result.
+The tornado varies each parameter by +/- 20% and reports the resulting required ADR.
 """
 
 import numpy as np
 from scipy import optimize
 
 HOTEL_KEY = {"H1": 1, "H2": 2}
+
+
+class TargetNotReachable(ValueError):
+    """The target RevPAR has no root inside the economic bracket.
+
+    reason is a stable code (target_above_curve / target_below_curve);
+    message is the plain-language explanation the interface shows."""
+
+    def __init__(self, reason: str, message: str):
+        super().__init__(message)
+        self.reason = reason
+        self.message = message
 
 
 def season_baselines(con, hotel: str, season: str) -> dict:
@@ -41,7 +55,18 @@ def required_adr(occ0: float, adr0: float, e: float, target: float) -> float:
     lo, hi = 0.1 * adr0, 12.0 * adr0
     f_lo, f_hi = revpar_minus_target(lo), revpar_minus_target(hi)
     if f_lo * f_hi > 0:
-        raise ValueError("no root in bracket; check elasticity range (-1 < e < 0)")
+        if f_hi < 0:
+            # the curve flattens before it ever reaches the target: even a
+            # very high rate cannot close the gap at this price sensitivity
+            raise TargetNotReachable(
+                "target_above_curve",
+                "This target can't be reached at this price sensitivity - "
+                "the demand curve flattens faster than the rate rises. Try a "
+                "lower target or a lower guest price sensitivity.")
+        raise TargetNotReachable(
+            "target_below_curve",
+            "This target is below the RevPAR the hotel already achieves at "
+            "the lowest sensible rate - try a higher target.")
     return float(optimize.brentq(revpar_minus_target, lo, hi))
 
 
@@ -92,7 +117,24 @@ def run(con, params: dict) -> dict:
     occ0, adr0 = base["occ_0"], base["ADR_0"]
     target = base["RevPAR_0"] * (1 + uplift)
 
-    a_req = required_adr(occ0, adr0, e, target)
+    try:
+        a_req = required_adr(occ0, adr0, e, target)
+    except TargetNotReachable as exc:
+        # structured no-root answer: the interface keeps the previous result
+        # rendered and shows the plain-language reason instead
+        return {
+            "model_id": "M5",
+            "hotel": hotel,
+            "season": season,
+            "elasticity": e,
+            "baseline": {k: round(v, 4) for k, v in base.items()},
+            "target_revpar": round(target, 2),
+            "target_uplift": uplift,
+            "reachable": False,
+            "reason": exc.reason,
+            "message": exc.message,
+            "headline_kpi": None,
+        }
     occ_req = occ0 * (a_req / adr0) ** e
 
     # tornado: +/- 20% per parameter (each side independent; a side with no
@@ -126,6 +168,7 @@ def run(con, params: dict) -> dict:
         "baseline": {k: round(v, 4) for k, v in base.items()},
         "target_revpar": round(target, 2),
         "target_uplift": uplift,
+        "reachable": True,
         "required_adr": round(a_req, 2),
         "adr_increase_pct": round(100 * (a_req / adr0 - 1), 1),
         "occupancy_at_required_adr": round(occ_req, 4),

@@ -3,12 +3,17 @@ M2 -- Littlewood group decision (static, risk; optimisation via analytic formula
 
 The classical two-class rule: protect y* rooms for full-rate (transient) demand
 where  P(D_H > y*) = p_L / p_H,  with D_H ~ N(mu, sigma^2) the transient demand
-for the requested nights. Accept the group iff its size fits the unprotected
-remainder:  G <= C - y*.  Expected revenues are compared through the normal-loss
-function  E[min(D, x)] = mu - sigma * [phi(z) - z * (1 - Phi(z))],  z = (x-mu)/sigma.
+for the requested nights. For a fixed-size, take-it-or-leave-it group the operating
+rule is the exact expected-revenue comparison: accept iff
+  Delta = n * [p_L*G + p_H*E[min(D_H, C-G)] - p_H*E[min(D_H, C)]] >= 0,
+with the expectations through the normal-loss function
+E[min(D, x)] = mu - sigma * [phi(z) - z * (1 - Phi(z))],  z = (x-mu)/sigma.
+The Littlewood protection level y* is retained as class-level context (it prices
+the marginal room, not the block, so the two can disagree for large blocks).
 """
 
 import numpy as np
+import pandas as pd
 from scipy import stats
 
 import models.m1_forecast as m1
@@ -86,26 +91,42 @@ def run(con, params: dict) -> dict:
     G = int(params["rooms"])
     p_L = float(params["rate"])
 
+    # the arrival night must have history behind it for M1's one-step forecast
+    first_night = con.execute("""
+        SELECT MIN(o.DateKey) FROM fact_daily_occupancy o
+        JOIN dim_hotel h USING (HotelKey) WHERE h.HotelCode = ?""",
+        [hotel]).fetchone()[0]
+    arrival_key = int(pd.Timestamp(arrival).strftime("%Y%m%d"))
+    if first_night is None or arrival_key <= int(first_night):
+        raise ValueError(
+            f"The arrival date must be after the first night in the data "
+            f"({str(first_night)[:4]}-{str(first_night)[4:6]}-{str(first_night)[6:8]}); "
+            f"pick a later date.")
+
     defaults = transient_inputs(con, hotel, arrival)
     p_H = float(params.get("p_H") or defaults["p_H"])
     mu = float(params.get("mu") or defaults["mu"])
     sigma = float(params.get("sigma") or defaults["sigma"])
     if p_L >= p_H:
-        raise ValueError("group rate p_L must be below the transient rate p_H")
+        raise ValueError("The group rate must be below the individual-guest rate.")
 
     C = con.execute("SELECT CapacityEstimate FROM dim_hotel WHERE HotelCode = ?",
                     [hotel]).fetchone()[0]
 
-    # protection level from the Littlewood ratio (per night, same mu/sigma)
+    # protection level from the Littlewood ratio (per night, same mu/sigma) --
+    # class-level context: it prices the marginal room, not the block
     y_star = mu + sigma * stats.norm.ppf(1 - p_L / p_H)
     unprotected = C - y_star
-    accept = G <= unprotected
 
     # expected-revenue comparison: accept vs reject, per night D_H ~ N(mu, sigma^2)
     e_min_c = expected_min_classic(mu, sigma, C)          # reject: sell to transients up to C
     e_min_cg = expected_min_classic(mu, sigma, C - G)     # accept: transients get C - G
     delta_per_night = p_L * G + p_H * e_min_cg - p_H * e_min_c
     delta_total = delta_per_night * nights
+
+    # the operating rule for a fixed-size, take-it-or-leave-it group:
+    # accept iff the exact expected-revenue comparison is non-negative
+    accept = delta_total >= 0
 
     # breakeven group rate: p_L* with delta_total = 0
     p_L_star = p_H * (e_min_c - e_min_cg) / G

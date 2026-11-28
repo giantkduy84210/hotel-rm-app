@@ -8,6 +8,7 @@ every computation delegates to the same modules the Streamlit app uses.
 
 import json
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
 
@@ -25,7 +26,20 @@ import mbms
 import models.m1_forecast as m1
 import models.m4_overbooking as m4
 
-app = FastAPI(title="Hotel RM DSS API", version="1.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    """Initialise the MBMS tables at startup (and backfill legacy NULL run
+    ids, so the history page shows a stable id for every logged run)."""
+    con = get_db_rw()
+    try:
+        mbms.init_mbms(con)
+    finally:
+        con.close()
+    yield
+
+
+app = FastAPI(title="Hotel RM DSS API", version="1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
@@ -49,6 +63,15 @@ def get_db_rw():
     con = duckdb.connect(str(DB_PATH))
     con.execute("SET TimeZone = 'UTC'")
     return con
+
+
+def require_hotel(con, hotel: str) -> None:
+    """404 (not 500) for an unknown hotel code, with a plain message."""
+    row = con.execute(
+        "SELECT HotelCode FROM dim_hotel WHERE HotelCode = ?", [hotel]).fetchone()
+    if row is None:
+        con.close()
+        raise HTTPException(404, f"Unknown hotel code: {hotel}")
 
 
 # ─── GET /health ─────────────────────────────────────────────
@@ -75,6 +98,7 @@ def hotels():
 @app.get("/api/dashboard/{hotel}")
 def dashboard(hotel: str):
     con = get_db()
+    require_hotel(con, hotel)
     kpis = con.execute("""
         SELECT SUM(f.RevenueRealised)::DOUBLE,
                SUM(CASE WHEN f.IsCanceled = 0 THEN f.ADR ELSE 0 END)
@@ -82,12 +106,13 @@ def dashboard(hotel: str):
                SUM(f.IsCanceled = 0)::DOUBLE,
                AVG(CASE WHEN f.IsCanceled = 1 THEN 1.0 ELSE 0.0 END)
         FROM fact_room_night f JOIN dim_hotel h USING (HotelKey)
-        WHERE h.HotelCode = ?""", [hotel]).fetchone()
+        WHERE h.HotelCode = ? AND f.DateKey <= ?""", [hotel, DATA_END]).fetchone()
     cap = con.execute("SELECT CapacityEstimate FROM dim_hotel WHERE HotelCode = ?",
                       [hotel]).fetchone()[0]
     nights = con.execute("""
         SELECT COUNT(DISTINCT o.DateKey) FROM fact_daily_occupancy o
-        JOIN dim_hotel h USING (HotelKey) WHERE h.HotelCode = ?""", [hotel]).fetchone()[0]
+        JOIN dim_hotel h USING (HotelKey)
+        WHERE h.HotelCode = ? AND o.DateKey <= ?""", [hotel, DATA_END]).fetchone()[0]
 
     monthly = con.execute("""
         SELECT strftime(d.Date, '%Y-%m') AS month,
@@ -95,16 +120,16 @@ def dashboard(hotel: str):
                SUM(f.RevenueRealised) / NULLIF(SUM(f.IsCanceled = 0), 0) AS adr
         FROM fact_room_night f
         JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
-        WHERE h.HotelCode = ?
-        GROUP BY 1 ORDER BY 1""", [hotel]).fetch_df()
+        WHERE h.HotelCode = ? AND d.DateKey <= ?
+        GROUP BY 1 ORDER BY 1""", [hotel, DATA_END]).fetch_df()
 
     segments = con.execute("""
         SELECT s.MarketSegment AS segment, SUM(f.RevenueRealised) AS revenue
         FROM fact_room_night f
         JOIN dim_hotel h USING (HotelKey)
         JOIN dim_market_segment s USING (MarketSegmentKey)
-        WHERE h.HotelCode = ? AND f.IsCanceled = 0
-        GROUP BY 1 ORDER BY 2 DESC""", [hotel]).fetch_df()
+        WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND f.DateKey <= ?
+        GROUP BY 1 ORDER BY 2 DESC""", [hotel, DATA_END]).fetch_df()
 
     occupancy = con.execute("""
         SELECT d.Date, SUM(o.RoomsSold) AS rooms, ANY_VALUE(o.Capacity) AS capacity
@@ -130,10 +155,221 @@ def dashboard(hotel: str):
     }
 
 
+# ─── OLAP Explorer endpoints (star-schema operations) ────────
+# NOTE: /api/olap/cube must be declared BEFORE /api/olap/{hotel},
+# otherwise FastAPI would route it into the {hotel} path parameter.
+
+@app.get("/api/olap/cube")
+def olap_cube():
+    """Dice sub-cube across all hotels: hotel × season × year, room-nights
+    and revenue. Small by construction (2 × 3 × 3 rows), so the frontend
+    filters the multiselects client-side exactly like the old Streamlit tab."""
+    con = get_db()
+    rows = con.execute("""
+        SELECT h.HotelCode AS hotel, d.Season AS season, d.Year AS year,
+               SUM(CASE WHEN f.IsCanceled = 0 THEN 1 ELSE 0 END) AS room_nights,
+               ROUND(SUM(f.RevenueRealised), 0) AS revenue
+        FROM fact_room_night f
+        JOIN dim_hotel h USING (HotelKey)
+        JOIN dim_date d USING (DateKey)
+        WHERE d.DateKey <= ?
+        GROUP BY 1, 2, 3 ORDER BY 1, 2, 3""", [DATA_END]).fetchall()
+    con.close()
+    return {"rows": [
+        {"hotel": r[0], "season": r[1], "year": int(r[2]),
+         "room_nights": int(r[3] or 0), "revenue": round(r[4] or 0, 0)}
+        for r in rows]}
+
+
+@app.get("/api/olap/{hotel}/rollup")
+def olap_rollup(hotel: str, level: str = "month", measure: str = "revenue"):
+    """Roll-up: the booking-night fact aggregated along the time hierarchy
+    (month → quarter → year) for one of the three measures."""
+    period_expr = {
+        "month": "strftime(d.Date, '%Y-%m')",
+        "quarter": "d.Year::VARCHAR || '-Q' || CAST((d.Month - 1) // 3 + 1 AS VARCHAR)",
+        "year": "d.Year::VARCHAR",
+    }
+    measure_expr = {
+        "revenue": "ROUND(SUM(f.RevenueRealised), 0)",
+        "nights": "SUM(CASE WHEN f.IsCanceled = 0 THEN 1 ELSE 0 END)::BIGINT",
+        "adr": "ROUND(SUM(f.RevenueRealised) / NULLIF(SUM(CASE WHEN f.IsCanceled = 0 THEN 1 ELSE 0 END), 0), 2)",
+    }
+    if level not in period_expr:
+        raise HTTPException(400, "level must be month|quarter|year")
+    if measure not in measure_expr:
+        raise HTTPException(400, "measure must be revenue|nights|adr")
+    con = get_db()
+    require_hotel(con, hotel)
+    rows = con.execute(f"""
+        SELECT {period_expr[level]} AS period, {measure_expr[measure]} AS value
+        FROM fact_room_night f
+        JOIN dim_hotel h USING (HotelKey)
+        JOIN dim_date d USING (DateKey)
+        WHERE h.HotelCode = ? AND d.DateKey <= ?
+        GROUP BY 1 ORDER BY 1""", [hotel, DATA_END]).fetchall()
+    con.close()
+    return {
+        "hotel": hotel, "level": level, "measure": measure,
+        "rows": [{"period": r[0], "value": r[1]} for r in rows],
+    }
+
+
+@app.get("/api/olap/{hotel}/drilldown")
+def olap_drilldown(hotel: str, month: Optional[str] = None):
+    """Drill-down: one month's total decomposed into its market segments.
+    Without a month, the latest month with data is used (Streamlit default)."""
+    con = get_db()
+    require_hotel(con, hotel)
+    months = [r[0] for r in con.execute("""
+        SELECT DISTINCT strftime(d.Date, '%Y-%m') AS m
+        FROM fact_room_night f
+        JOIN dim_hotel h USING (HotelKey)
+        JOIN dim_date d USING (DateKey)
+        WHERE h.HotelCode = ? AND d.DateKey <= ?
+        ORDER BY 1 DESC""", [hotel, DATA_END]).fetchall()]
+    if not months:
+        con.close()
+        return {"hotel": hotel, "month": None, "months": [], "rows": []}
+    if month is None:
+        month = months[0]
+    if month not in months:
+        con.close()
+        raise HTTPException(404, f"No data for month {month} at this hotel")
+    rows = con.execute("""
+        SELECT s.MarketSegment AS segment,
+               SUM(CASE WHEN f.IsCanceled = 0 THEN 1 ELSE 0 END) AS room_nights,
+               ROUND(SUM(f.RevenueRealised), 0) AS revenue,
+               ROUND(SUM(f.RevenueRealised) / NULLIF(SUM(CASE WHEN f.IsCanceled = 0 THEN 1 ELSE 0 END), 0), 2) AS adr
+        FROM fact_room_night f
+        JOIN dim_hotel h USING (HotelKey)
+        JOIN dim_date d USING (DateKey)
+        JOIN dim_market_segment s USING (MarketSegmentKey)
+        WHERE h.HotelCode = ? AND strftime(d.Date, '%Y-%m') = ? AND d.DateKey <= ?
+        GROUP BY 1 ORDER BY revenue DESC""", [hotel, month, DATA_END]).fetchall()
+    con.close()
+    return {
+        "hotel": hotel, "month": month, "months": months,
+        "rows": [{"segment": r[0], "room_nights": int(r[1] or 0),
+                   "revenue": round(r[2] or 0, 0), "adr": r[3]} for r in rows],
+    }
+
+
+@app.get("/api/olap/{hotel}/slice")
+def olap_slice(hotel: str, segment: Optional[str] = None, measure: str = "revenue"):
+    """Slice: the fact restricted to a single market segment across the whole
+    calendar, with the property totals needed for the share KPI. Without a
+    segment, Direct is used (Streamlit default)."""
+    if measure not in ("revenue", "nights", "adr"):
+        raise HTTPException(400, "measure must be revenue|nights|adr")
+    con = get_db()
+    require_hotel(con, hotel)
+    segs = [r[0] for r in con.execute("""
+        SELECT DISTINCT s.MarketSegment FROM fact_room_night f
+        JOIN dim_hotel h USING (HotelKey)
+        JOIN dim_market_segment s USING (MarketSegmentKey)
+        WHERE h.HotelCode = ? AND f.DateKey <= ? ORDER BY 1""", [hotel, DATA_END]).fetchall()]
+    if not segs:
+        con.close()
+        return {"hotel": hotel, "segment": None, "available_segments": [],
+                "measure": measure, "rows": [], "slice_total_nights": 0,
+                "slice_total_revenue": 0, "property_total_nights": 0}
+    if segment is None:
+        segment = "Direct" if "Direct" in segs else segs[0]
+    if segment not in segs:
+        con.close()
+        raise HTTPException(404, f"Unknown market segment: {segment}")
+    rows = con.execute("""
+        SELECT strftime(d.Date, '%Y-%m') AS month,
+               SUM(CASE WHEN f.IsCanceled = 0 THEN 1 ELSE 0 END) AS room_nights,
+               ROUND(SUM(f.RevenueRealised), 0) AS revenue,
+               ROUND(SUM(f.RevenueRealised) / NULLIF(SUM(CASE WHEN f.IsCanceled = 0 THEN 1 ELSE 0 END), 0), 2) AS adr
+        FROM fact_room_night f
+        JOIN dim_hotel h USING (HotelKey)
+        JOIN dim_date d USING (DateKey)
+        JOIN dim_market_segment s USING (MarketSegmentKey)
+        WHERE h.HotelCode = ? AND s.MarketSegment = ? AND d.DateKey <= ?
+        GROUP BY 1 ORDER BY 1""", [hotel, segment, DATA_END]).fetchall()
+    total_nights = con.execute("""
+        SELECT SUM(CASE WHEN f.IsCanceled = 0 THEN 1 ELSE 0 END)
+        FROM fact_room_night f JOIN dim_hotel h USING (HotelKey)
+        WHERE h.HotelCode = ? AND f.DateKey <= ?""", [hotel, DATA_END]).fetchone()[0]
+    con.close()
+    return {
+        "hotel": hotel, "segment": segment, "available_segments": segs,
+        "measure": measure,
+        "rows": [{"month": r[0], "room_nights": int(r[1] or 0),
+                   "revenue": round(r[2] or 0, 0), "adr": r[3]} for r in rows],
+        "slice_total_nights": int(sum(r[1] or 0 for r in rows)),
+        "slice_total_revenue": round(sum(r[2] or 0 for r in rows), 0),
+        "property_total_nights": int(total_nights or 0),
+    }
+
+
+@app.get("/api/olap/{hotel}/dice")
+def olap_dice(hotel: str, season: Optional[str] = None, year: Optional[int] = None):
+    """Dice: a room-type × month revenue grid for one hotel × season × year,
+    returned as a cross-tab plus totals for the heat-map view."""
+    con = get_db()
+    require_hotel(con, hotel)
+    dims = con.execute("""
+        SELECT DISTINCT d.Season, d.Year FROM fact_room_night f
+        JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
+        WHERE h.HotelCode = ? AND d.DateKey <= ?""", [hotel, DATA_END]).fetchall()
+    seasons = sorted({r[0] for r in dims})
+    years = sorted({int(r[1]) for r in dims})
+    if not seasons or not years:
+        con.close()
+        return {"hotel": hotel, "season": None, "year": None,
+                "available_seasons": seasons, "available_years": years,
+                "months": [], "room_types": [], "cells": [],
+                "row_totals": {}, "col_totals": {}, "grand_total": 0}
+    if season is None:
+        season = "High" if "High" in seasons else seasons[0]
+    if year is None:
+        year = years[-1]
+    if season not in seasons:
+        con.close()
+        raise HTTPException(404, f"Season {season} has no data at this hotel")
+    if year not in years:
+        con.close()
+        raise HTTPException(404, f"Year {year} has no data at this hotel")
+    rows = con.execute("""
+        SELECT r.ReservedRoomType AS room_type,
+               strftime(d.Date, '%Y-%m') AS month,
+               ROUND(SUM(f.RevenueRealised), 0) AS revenue,
+               SUM(CASE WHEN f.IsCanceled = 0 THEN 1 ELSE 0 END) AS room_nights
+        FROM fact_room_night f
+        JOIN dim_hotel h USING (HotelKey)
+        JOIN dim_date d USING (DateKey)
+        JOIN dim_room_type r ON r.RoomTypeKey = f.ReservedRoomTypeKey
+        WHERE h.HotelCode = ? AND d.Season = ? AND d.Year = ? AND d.DateKey <= ?
+        GROUP BY 1, 2 ORDER BY 1, 2""", [hotel, season, year, DATA_END]).fetchall()
+    con.close()
+
+    cells = [{"room_type": r[0], "month": r[1],
+              "revenue": round(r[2] or 0, 0), "room_nights": int(r[3] or 0)}
+             for r in rows]
+    months = sorted({c["month"] for c in cells})
+    room_types = sorted({c["room_type"] for c in cells})
+    row_totals = {rt: sum(c["revenue"] for c in cells if c["room_type"] == rt)
+                  for rt in room_types}
+    col_totals = {m: sum(c["revenue"] for c in cells if c["month"] == m)
+                  for m in months}
+    return {
+        "hotel": hotel, "season": season, "year": year,
+        "available_seasons": seasons, "available_years": years,
+        "months": months, "room_types": room_types, "cells": cells,
+        "row_totals": row_totals, "col_totals": col_totals,
+        "grand_total": round(sum(row_totals.values()), 0),
+    }
+
+
 # ─── GET /api/olap/{hotel} ───────────────────────────────────
 @app.get("/api/olap/{hotel}")
 def olap(hotel: str, level: str = "month", segment: Optional[str] = None):
     con = get_db()
+    require_hotel(con, hotel)
     if level == "year":
         grp = "d.Year"
     elif level == "month":
@@ -144,7 +380,7 @@ def olap(hotel: str, level: str = "month", segment: Optional[str] = None):
         raise HTTPException(400, "level must be year|month|season")
 
     seg_filter = "AND s.MarketSegment = ?" if segment else ""
-    params = [hotel] + ([segment] if segment else [])
+    params = [hotel, DATA_END] + ([segment] if segment else [])
     rows = con.execute(f"""
         SELECT {grp} AS period,
                SUM(f.RevenueRealised) AS revenue,
@@ -154,20 +390,151 @@ def olap(hotel: str, level: str = "month", segment: Optional[str] = None):
         JOIN dim_hotel h USING (HotelKey)
         JOIN dim_date d USING (DateKey)
         JOIN dim_market_segment s USING (MarketSegmentKey)
-        WHERE h.HotelCode = ? AND f.IsCanceled = 0 {seg_filter}
+        WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND d.DateKey <= ? {seg_filter}
         GROUP BY 1 ORDER BY 1""", params).fetchall()
 
     segs = con.execute("""
         SELECT DISTINCT s.MarketSegment FROM fact_room_night f
         JOIN dim_hotel h USING (HotelKey)
         JOIN dim_market_segment s USING (MarketSegmentKey)
-        WHERE h.HotelCode = ? ORDER BY 1""", [hotel]).fetchall()
+        WHERE h.HotelCode = ? AND f.DateKey <= ? ORDER BY 1""", [hotel, DATA_END]).fetchall()
     con.close()
     return {
         "rows": [{"period": r[0], "revenue": round(r[1] or 0, 0),
                    "kept_nights": r[2], "adr": round(r[3] or 0, 2)} for r in rows],
         "available_segments": [s[0] for s in segs],
     }
+
+
+# ─── GET /api/dashboard/{hotel}/day-of-week ──────────────────
+@app.get("/api/dashboard/{hotel}/day-of-week")
+def day_of_week(hotel: str):
+    """Average rooms sold by day of week (report Section 4.1, Q7)."""
+    con = get_db()
+    require_hotel(con, hotel)
+    rows = con.execute("""
+        SELECT d.DayName, AVG(o.rooms)::DOUBLE AS avg_rooms
+        FROM (SELECT HotelKey, DateKey, SUM(RoomsSold) AS rooms
+              FROM fact_daily_occupancy WHERE DateKey <= ? GROUP BY 1, 2) o
+        JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
+        WHERE h.HotelCode = ?
+        GROUP BY 1, d.DayOfWeek ORDER BY d.DayOfWeek""", [DATA_END, hotel]).fetchall()
+    con.close()
+    return {"rows": [{"day": r[0], "avg_rooms": round(r[1], 1)} for r in rows]}
+
+
+# ─── GET /api/dashboard/{hotel}/group-vs-transient ──────────
+@app.get("/api/dashboard/{hotel}/group-vs-transient")
+def group_vs_transient(hotel: str):
+    """Group vs transient revenue share by season (report Section 4.1, Q6)."""
+    con = get_db()
+    require_hotel(con, hotel)
+    rows = con.execute("""
+        SELECT d.Season,
+               SUM(CASE WHEN s.MarketSegment = 'Groups' THEN f.RevenueRealised ELSE 0 END) AS group_rev,
+               SUM(f.RevenueRealised) AS total_rev
+        FROM fact_room_night f
+        JOIN dim_hotel h USING (HotelKey)
+        JOIN dim_date d USING (DateKey)
+        JOIN dim_market_segment s USING (MarketSegmentKey)
+        WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND d.DateKey <= ?
+        GROUP BY 1 ORDER BY 1""", [hotel, DATA_END]).fetchall()
+    con.close()
+    out = []
+    for season, group_rev, total_rev in rows:
+        group_rev = group_rev or 0
+        total_rev = total_rev or 0
+        share = 100.0 * group_rev / total_rev if total_rev else None
+        out.append({
+            "season": season,
+            "group_revenue": round(group_rev, 0),
+            "transient_revenue": round(total_rev - group_rev, 0),
+            "total_revenue": round(total_rev, 0),
+            "group_pct": round(share, 1) if share is not None else None,
+            "transient_pct": round(100.0 - share, 1) if share is not None else None,
+        })
+    return {"rows": out}
+
+
+# ─── GET /api/dashboard/{hotel}/lead-times ───────────────────
+@app.get("/api/dashboard/{hotel}/lead-times")
+def lead_times(hotel: str):
+    """Median booking lead time by market segment (report Section 4.1, Q8)."""
+    con = get_db()
+    require_hotel(con, hotel)
+    rows = con.execute("""
+        SELECT s.MarketSegment, median(f.LeadTime) AS med_lead, COUNT(*) AS n_bookings
+        FROM (SELECT BookingId, ANY_VALUE(LeadTime) AS LeadTime,
+                     ANY_VALUE(MarketSegmentKey) AS MarketSegmentKey, ANY_VALUE(HotelKey) AS HotelKey
+              FROM fact_room_night WHERE DateKey <= ? GROUP BY 1) f
+        JOIN dim_hotel h USING (HotelKey) JOIN dim_market_segment s USING (MarketSegmentKey)
+        WHERE h.HotelCode = ?
+        GROUP BY 1 ORDER BY 2 DESC""", [DATA_END, hotel]).fetchall()
+    con.close()
+    return {"rows": [
+        {"segment": r[0], "median_lead_days": int(r[1]), "bookings": int(r[2])}
+        for r in rows]}
+
+
+# ─── GET /api/dashboard/{hotel}/showup-rates ─────────────────
+@app.get("/api/dashboard/{hotel}/showup-rates")
+def showup_rates(hotel: str, cutoff: int = 7):
+    """Show-up probability by season at cut-off h days before arrival.
+
+    Delegates to the exact M4 estimator (models/m4_overbooking.showup_probability)
+    so the dashboard always agrees with the overbooking model.
+    """
+    con = get_db()
+    require_hotel(con, hotel)
+    rows = []
+    for season in ("High", "Shoulder", "Low"):
+        try:
+            est = m4.showup_probability(con, hotel, season, cutoff)
+        except ValueError:
+            continue  # no on-the-books bookings for this season at this cut-off
+        rows.append({
+            "season": season,
+            "n_onbooks": est["on_books"],
+            "n_showed": est["kept"],
+            "showup_pct": round(100.0 * est["p"], 1),
+        })
+    con.close()
+    return {"cutoff_days": cutoff, "rows": rows}
+
+
+# ─── GET /api/dashboard/{hotel}/seasonal-summary ────────────
+@app.get("/api/dashboard/{hotel}/seasonal-summary")
+def seasonal_summary(hotel: str):
+    """Compact occupancy summary per season: average, peak and trough month."""
+    con = get_db()
+    require_hotel(con, hotel)
+    rows = con.execute("""
+        WITH daily AS (
+            SELECT o.DateKey, d.Season, strftime(d.Date, '%Y-%m') AS month,
+                   SUM(o.RoomsSold) AS rooms, ANY_VALUE(o.Capacity) AS capacity
+            FROM fact_daily_occupancy o
+            JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
+            WHERE h.HotelCode = ? AND d.DateKey <= ?
+            GROUP BY o.DateKey, d.Season, strftime(d.Date, '%Y-%m')
+        ),
+        monthly AS (
+            SELECT Season, month,
+                   SUM(rooms) AS rooms, SUM(capacity) AS available,
+                   SUM(rooms)::DOUBLE / NULLIF(SUM(capacity), 0) AS occ
+            FROM daily GROUP BY 1, 2
+        )
+        SELECT Season,
+               ROUND(100.0 * SUM(rooms) / NULLIF(SUM(available), 0), 1) AS avg_occ,
+               arg_max(month, occ) AS peak_month,
+               ROUND(100.0 * MAX(occ), 1) AS peak_occ,
+               arg_min(month, occ) AS trough_month,
+               ROUND(100.0 * MIN(occ), 1) AS trough_occ
+        FROM monthly GROUP BY 1 ORDER BY 1""", [hotel, DATA_END]).fetchall()
+    con.close()
+    return {"rows": [
+        {"season": r[0], "avg_occ_pct": r[1], "peak_month": r[2], "peak_occ_pct": r[3],
+         "trough_month": r[4], "trough_occ_pct": r[5]}
+        for r in rows]}
 
 
 # ─── POST /api/run/{model_id} ────────────────────────────────

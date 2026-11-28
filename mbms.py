@@ -61,7 +61,7 @@ CATALOG = [
         "model_group": "optimisation via analytic formula",
         "classification": "static; risk; tactical",
         "variables": {
-            "decision": "y = protection level (equivalently accept/reject via G <= C - y*)",
+            "decision": "accept/reject the fixed-size group via the expected-revenue comparison Delta >= 0 (the Littlewood protection level y* retained as class-level context)",
             "uncontrollable_random": "D_H ~ N(mu, sigma^2) transient demand; y_hat = M1's forecast (observed before the decision)",
             "uncontrollable_parameter": "p_L, p_H rates; C capacity; G rooms, n nights",
             "intermediate": "X = min(D_H, y); E[X] via normal-loss",
@@ -82,7 +82,7 @@ CATALOG = [
             "A2": "D_H normal; E[min(D,x)] via the normal-loss function",
         },
         "limitations": "two-class, single-property; one request at a time (M3 handles the competing week)",
-        "method": "Littlewood closed form y* = mu + sigma*Phi^-1(1 - p_L/p_H); scipy.stats.norm",
+        "method": "operating rule: exact expected-revenue comparison Delta >= 0 via the normal-loss function; Littlewood protection y* = mu + sigma*Phi^-1(1 - p_L/p_H) retained as class-level context; scipy.stats.norm",
         "module_path": "models.m2_littlewood",
         "version": "1.0",
     },
@@ -142,7 +142,7 @@ CATALOG = [
             "A3": "S binomial: independent show-ups, common p",
         },
         "limitations": "single night; independence across nights and bookings; binomial is a simplification of the true mixture",
-        "method": "newsvendor critical ratio: smallest B with P(S >= C) >= r/(r+c_w) (scipy.stats.binom.sf scan) + Monte Carlo verification",
+        "method": "newsvendor critical ratio: smallest B with P(S >= C) >= r/(r+c_w) (binary-search inversion on scipy.stats.binom.sf, with a scan-bound flag when no interior optimum exists) + Monte Carlo verification",
         "module_path": "models.m4_overbooking",
         "version": "1.0",
     },
@@ -223,6 +223,17 @@ def init_mbms(con: duckdb.DuckDBPyConnection) -> None:
              json.dumps(m["params_schema"]), json.dumps(m["assumptions"]),
              m["limitations"], m["method"], m["module_path"], m["version"],
              existing.get(m["model_id"]), now])
+    # backfill stable run ids for legacy rows: early inserts used DuckDB's
+    # DEFAULT (NULL) for run_id, which surfaced as "#--" in the history UI.
+    # Idempotent: only touches NULL rows, continuing from the current maximum.
+    con.execute("""
+        UPDATE fact_scenario_run SET run_id = t.new_id FROM (
+            SELECT rowid AS rid,
+                   (SELECT COALESCE(MAX(run_id), 0) FROM fact_scenario_run)
+                   + ROW_NUMBER() OVER (ORDER BY run_at, rowid) AS new_id
+            FROM fact_scenario_run WHERE run_id IS NULL
+        ) t
+        WHERE fact_scenario_run.rowid = t.rid""")
 
 
 # ----------------------------------------------------------------------
@@ -266,9 +277,13 @@ def run_model(con: duckdb.DuckDBPyConnection, model_id: str, params: dict,
     result = module.run(con, params)
 
     headline = result.get("headline_kpi")
+    # stable pseudo-id: the table has no sequence, so the id is generated at
+    # insert as max+1 (single-writer registry; the history UI shows it directly)
+    run_id = con.execute(
+        "SELECT COALESCE(MAX(run_id), 0) + 1 FROM fact_scenario_run").fetchone()[0]
     con.execute(
-        "INSERT INTO fact_scenario_run VALUES (DEFAULT, ?, ?, ?, ?, ?, ?)",
-        [model_id, scenario_name, json.dumps(params, default=str),
+        "INSERT INTO fact_scenario_run VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [run_id, model_id, scenario_name, json.dumps(params, default=str),
          json.dumps(result, default=str), headline, datetime.now(timezone.utc)])
     return result
 

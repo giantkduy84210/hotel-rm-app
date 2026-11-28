@@ -36,14 +36,41 @@ def test_m2_run_via_registry(con):
     # y* = 80 + 20 * Phi^-1(1 - 0.7) = 80 + 20 * Phi^-1(0.3)
     y_expected = 80 + 20 * stats.norm.ppf(0.3)
     assert res["y_star"] == pytest.approx(y_expected, abs=0.15)
-    # reject: 10 > C - y* requires the warehouse capacity; check consistency
     C = res["capacity"]
-    assert res["accept"] == (10 <= C - y_expected + 1e-9)
-    # breakeven rate must reproduce Delta = 0 when used as p_L
+    # the verdict is the exact expected-revenue comparison (Delta >= 0),
+    # with y* retained as class-level context only
     e_min_c = expected_min_classic(80, 20, C)
     e_min_cg = expected_min_classic(80, 20, C - 10)
+    delta_expected = (70.0 * 10 + 100.0 * e_min_cg - 100.0 * e_min_c) * 3
+    assert res["delta_revenue"] == pytest.approx(delta_expected, abs=1.0)
+    assert res["accept"] == (delta_expected >= 0)
+    # breakeven rate must reproduce Delta = 0 when used as p_L
     p_star = 100 * (e_min_c - e_min_cg) / 10
     assert res["breakeven_rate"] == pytest.approx(p_star, abs=0.05)
+
+
+def test_m2_verdict_tracks_delta_not_threshold(con):
+    """A large block below the class threshold can still be worth taking:
+    the verdict follows Delta (the exact comparison), not G <= C - y*."""
+    # H1 High-season night: mu ~180 against capacity 187 means 25 rooms exceed
+    # the unprotected remainder, yet the block's expected value is positive
+    res = mbms.run_model(con, "M2", {
+        "hotel": "H1", "arrival_date": "2017-08-11", "nights": 3, "rooms": 25,
+        "rate": 102.50, "p_H": 146.43, "mu": 180.25, "sigma": 26.36},
+        scenario_name="test")
+    assert res["rooms"] > res["unprotected_capacity"]   # outside the threshold
+    assert res["delta_revenue"] > 0
+    assert res["accept"] is True                        # Delta decides
+    # breakeven is consistent with the verdict: entered rate above breakeven
+    assert res["p_L"] > res["breakeven_rate"]
+
+
+def test_m2_rejects_arrival_before_data_start(con):
+    with pytest.raises(ValueError, match="arrival date"):
+        mbms.run_model(con, "M2", {
+            "hotel": "H1", "arrival_date": "2015-06-01", "nights": 3,
+            "rooms": 10, "rate": 70.0, "p_H": 100.0, "mu": 80.0, "sigma": 20.0},
+            scenario_name="test")
 
 
 def test_m2_rejects_bad_params(con):
@@ -58,9 +85,9 @@ def test_m2_rejects_bad_params(con):
 # ----------------------------------------------------------------------
 # M4 -- newsvendor critical ratio
 # ----------------------------------------------------------------------
-def test_m4_scan_matches_bruteforce():
-    """The scan must return the smallest B with P(S >= C) >= r/(r+c_w),
-    verified by an independent explicit-pmf loop."""
+def test_m4_inversion_matches_bruteforce():
+    """The binary-search inversion must return the smallest B with
+    P(S >= C) >= r/(r+c_w), verified by an independent explicit-pmf loop."""
     C, p, r, c_w = 10, 0.80, 100.0, 50.0
     ratio = r / (r + c_w)
     expected = None
@@ -69,7 +96,31 @@ def test_m4_scan_matches_bruteforce():
         if prob >= ratio:
             expected = B
             break
-    assert optimal_booking_limit(C, p, r, c_w) == expected
+    B, hit_bound = optimal_booking_limit(C, p, r, c_w)
+    assert B == expected
+    assert hit_bound is False
+
+
+def test_m4_inversion_far_tail():
+    """A tiny show-up rate pushes the optimum far out; the inversion must
+    still find the exact smallest B (where the old 4x C scan silently
+    returned its cap)."""
+    C, p, r, c_w = 50, 0.10, 100.0, 150.0
+    ratio = r / (r + c_w)
+    B, hit_bound = optimal_booking_limit(C, p, r, c_w)
+    assert hit_bound is False
+    assert B > 4 * C                                    # beyond the old scan cap
+    assert stats.binom.sf(C - 1, B, p) >= ratio         # condition satisfied
+    assert stats.binom.sf(C - 1, B - 1, p) < ratio      # and it is the smallest
+
+
+def test_m4_scan_bound_flag():
+    """When no interior optimum exists below the bound, the cap comes back
+    flagged -- never presented as a true optimum."""
+    C, p, r, c_w = 100, 0.02, 100.0, 50.0   # needs B ~ C/p = 5000 >> bound
+    B, hit_bound = optimal_booking_limit(C, p, r, c_w, scan_bound=20 * C)
+    assert hit_bound is True
+    assert B == 20 * C
 
 
 def test_m4_expected_pi_known():
@@ -112,6 +163,29 @@ def test_m3_bid_prices_nonnegative(con):
     assert all(b["bid_price"] >= 0 for b in res["bid_prices"])
 
 
+def test_m3_rejects_out_of_window_offer(con):
+    week = {"hotel": "H1", "start_date": "2017-08-07", "end_date": "2017-08-13"}
+    with pytest.raises(ValueError, match="outside the window"):
+        mbms.run_model(con, "M3", dict(week, offers=[
+            {"arrival": "2017-08-20", "nights": 2, "rooms": 10,
+             "room_type": "A", "rate": 90.0}]), scenario_name="test")
+    with pytest.raises(ValueError, match="end date"):
+        mbms.run_model(con, "M3", dict(week, end_date="2017-08-01", offers=[
+            {"arrival": "2017-08-02", "nights": 2, "rooms": 10,
+             "room_type": "A", "rate": 90.0}]), scenario_name="test")
+
+
+def test_m3_run_ids_logged(con):
+    """Every logged run carries a stable id (no NULLs for the history page)."""
+    mbms.run_model(con, "M1", {"hotel": "H1", "horizon": 7}, scenario_name="test")
+    nulls = con.execute(
+        "SELECT COUNT(*) FROM fact_scenario_run WHERE run_id IS NULL").fetchone()[0]
+    rid = con.execute(
+        "SELECT MAX(run_id) FROM fact_scenario_run").fetchone()[0]
+    assert nulls == 0
+    assert rid is not None and rid > 0
+
+
 # ----------------------------------------------------------------------
 # M5 -- goal seeking
 # ----------------------------------------------------------------------
@@ -131,6 +205,21 @@ def test_m5_run_via_registry(con):
     revpar = res["required_adr"] * occ
     assert revpar == pytest.approx(res["target_revpar"], rel=0.005)
     assert res["adr_increase_pct"] > 0
+    assert res["reachable"] is True
+
+
+def test_m5_unreachable_target_returns_structured_reason(con):
+    """A high sensitivity plus a +20% target has no root in the bracket:
+    the run returns reachable=False with a plain-language reason instead
+    of raising, so the UI can keep the previous result rendered."""
+    res = mbms.run_model(con, "M5", {"hotel": "H1", "season": "Low",
+                                     "elasticity": -0.95, "target_uplift": 0.2},
+                         scenario_name="test")
+    assert res["reachable"] is False
+    assert res["reason"] == "target_above_curve"
+    assert "price sensitivity" in res["message"]
+    assert "required_adr" not in res
+    assert res["headline_kpi"] is None
 
 
 # ----------------------------------------------------------------------

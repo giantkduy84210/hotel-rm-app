@@ -76,6 +76,23 @@ def run(con, params: dict) -> dict:
     end = pd.Timestamp(params["end_date"])
     offers = params["offers"]
 
+    if start > end:
+        raise ValueError(
+            "The end date must be on or after the start date of the window.")
+    if not offers:
+        raise ValueError("Add at least one offer before optimising the week.")
+    # every offer must arrive inside the allocation window: an offer landing
+    # outside it consumes no window capacity and would silently get a free
+    # accept/reject verdict, so it is rejected with a plain message instead
+    for i, o in enumerate(offers):
+        arrival = pd.Timestamp(o["arrival"])
+        if not (start <= arrival <= end):
+            raise ValueError(
+                f"Offer {i + 1} arrives on {arrival.strftime('%Y-%m-%d')}, "
+                f"outside the window {start.strftime('%Y-%m-%d')} to "
+                f"{end.strftime('%Y-%m-%d')}. Move its arrival into the window "
+                f"(or widen the window) and run again.")
+
     dates = pd.date_range(start, end, freq="D")
     K = _per_type_capacity(con, hotel)
     C = con.execute("SELECT CapacityEstimate FROM dim_hotel WHERE HotelCode = ?",
