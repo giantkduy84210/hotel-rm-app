@@ -1,8 +1,12 @@
-pandas
-duckdb
-statsmodels
-scipy
-pulp
-streamlit
-plotly
-pytest
+# Pinned to the major versions the report's results were produced with.
+# PuLP 3+/4+ rewrote the solver API used by models/m3_allocation.py, and
+# pandas 3 changes groupby semantics -- bounds keep a fresh install working.
+pandas>=2.2,<3
+numpy>=1.26,<3
+duckdb>=1.2,<3
+statsmodels>=0.14,<0.15
+scipy>=1.11,<2
+pulp>=2.8,<3
+streamlit>=1.40,<2
+plotly>=5.20,<7
+pytest>=8,<9

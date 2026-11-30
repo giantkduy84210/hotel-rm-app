@@ -1,79 +1,110 @@
-"""The 8 OLAP queries demonstrating the warehouse (report Section 4.1)."""
-import sys
+"""The 8 OLAP queries demonstrating the warehouse (report Section 4.1).
+
+Each query exercises one classical OLAP operation -- roll-up, drill-down,
+slice, dice -- or one analytical pattern the models depend on (show-up rate,
+group share, day-of-week, booking window).  Run:
+
+    python experiments/olap_queries.py [--db warehouse/hotel_rm.duckdb]
+
+The queries read the published star schema and the shared views; they are the
+same SQL the Analytics screen executes, kept here as an executable appendix so
+the numbers quoted in the report can be reproduced outside the UI.
+"""
+import argparse
 from pathlib import Path
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+
 import duckdb
-con = duckdb.connect(str(ROOT / "warehouse" / "hotel_rm.duckdb"), read_only=True)
 
-print("Q1 ROLL-UP: realised revenue by hotel -> year -> month (H2 head)")
-print(con.execute("""
-    SELECT h.HotelCode, d.Year, d.Month, SUM(f.RevenueRealised) AS rev
-    FROM fact_room_night f
-    JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
-    GROUP BY GROUPING SETS ((h.HotelCode), (h.HotelCode, d.Year), (h.HotelCode, d.Year, d.Month))
-    ORDER BY 1, 2 NULLS LAST, 3 NULLS LAST LIMIT 6""").fetchall())
+ROOT = Path(__file__).resolve().parents[1]
 
-print("Q2 DRILL-DOWN: H2 monthly revenue by market segment (2017-08)")
-print(con.execute("""
-    SELECT s.MarketSegment, SUM(f.RevenueRealised) AS rev
-    FROM fact_room_night f JOIN dim_hotel h USING (HotelKey)
-    JOIN dim_market_segment s USING (MarketSegmentKey) JOIN dim_date d USING (DateKey)
-    WHERE h.HotelCode = 'H2' AND d.Year = 2017 AND d.Month = 8
-    GROUP BY 1 ORDER BY 2 DESC LIMIT 4""").fetchall())
+QUERIES = {
+    "Q1 ROLL-UP": (
+        "Q1 ROLL-UP: realised revenue by hotel -> year -> month (H2 head)",
+        """
+        SELECT h.HotelCode, d.Year, d.Month, SUM(f.RevenueRealised) AS rev
+        FROM fact_room_night f
+        JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
+        GROUP BY GROUPING SETS ((h.HotelCode), (h.HotelCode, d.Year), (h.HotelCode, d.Year, d.Month))
+        ORDER BY 1, 2 NULLS LAST, 3 NULLS LAST LIMIT 6"""),
+    "Q2 DRILL-DOWN": (
+        "Q2 DRILL-DOWN: H2 monthly revenue by market segment (2017-08)",
+        """
+        SELECT s.MarketSegment, SUM(f.RevenueRealised) AS rev
+        FROM fact_room_night f JOIN dim_hotel h USING (HotelKey)
+        JOIN dim_market_segment s USING (MarketSegmentKey) JOIN dim_date d USING (DateKey)
+        WHERE h.HotelCode = 'H2' AND d.Year = 2017 AND d.Month = 8
+        GROUP BY 1 ORDER BY 2 DESC LIMIT 4"""),
+    "Q3 SLICE": (
+        "Q3 SLICE: the Groups segment, both hotels, whole window",
+        """
+        SELECT h.HotelCode, COUNT(*) AS group_bookings,
+               SUM(b.RevenueRealised) AS rev,
+               SUM(b.RevenueRealised) / NULLIF(SUM(CASE WHEN b.IsCanceled = 0 THEN b.Nights ELSE 0 END), 0) AS adr
+        FROM v_booking b JOIN dim_hotel h USING (HotelKey)
+        JOIN dim_market_segment s USING (MarketSegmentKey)
+        WHERE s.MarketSegment = 'Groups'
+        GROUP BY 1"""),
+    "Q4 DICE": (
+        "Q4 DICE: H2 x High season x 2017",
+        """
+        SELECT COUNT(DISTINCT f.BookingId) AS bookings, SUM(f.RevenueRealised) AS rev
+        FROM fact_room_night f JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
+        WHERE h.HotelCode = 'H2' AND d.Season = 'High' AND d.Year = 2017"""),
+    "Q5 SHOW-UP RATE": (
+        "Q5 SHOW-UP RATE: by hotel and season at cut-off h=7 (M4's basis)",
+        """
+        SELECT h.HotelCode, ad.Season,
+               SUM(CASE WHEN b.IsCanceled = 0 THEN 1 ELSE 0 END)::DOUBLE / COUNT(*) AS showup_rate,
+               COUNT(*) AS on_books
+        FROM v_booking b
+        JOIN dim_hotel h USING (HotelKey)
+        JOIN dim_date ad ON ad.DateKey = b.ArrivalDateKey
+        WHERE b.LeadTime >= 7
+          AND (b.IsCanceled = 0 OR date_diff('day', b.CancelDate, ad.Date) < 7)
+        GROUP BY 1, 2 ORDER BY 1, 2"""),
+    "Q6 GROUP SHARE": (
+        "Q6 GROUP SHARE: group vs transient revenue by hotel and season",
+        """
+        SELECT h.HotelCode, d.Season,
+               SUM(CASE WHEN s.IsGroup = 1 THEN f.RevenueRealised ELSE 0 END)
+                 / SUM(f.RevenueRealised) AS group_share
+        FROM fact_room_night f JOIN dim_hotel h USING (HotelKey)
+        JOIN dim_date d USING (DateKey) JOIN dim_market_segment s USING (MarketSegmentKey)
+        WHERE f.IsCanceled = 0
+        GROUP BY 1, 2 ORDER BY 1, 2"""),
+    "Q7 DAY-OF-WEEK": (
+        "Q7 DAY-OF-WEEK: average rooms sold (H1)",
+        """
+        SELECT d.DayName, AVG(v.RoomsSold) AS avg_rooms
+        FROM v_daily_hotel v
+        JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
+        WHERE h.HotelCode = 'H1' AND v.DateKey <= 20170831
+        GROUP BY 1, d.DayOfWeek ORDER BY d.DayOfWeek"""),
+    "Q8 LEAD TIME": (
+        "Q8 LEAD TIME: median by market segment (H1)",
+        """
+        SELECT s.MarketSegment, median(b.LeadTime) AS med_lead
+        FROM v_booking b
+        JOIN dim_hotel h USING (HotelKey) JOIN dim_market_segment s USING (MarketSegmentKey)
+        WHERE h.HotelCode = 'H1'
+        GROUP BY 1 ORDER BY 2 DESC LIMIT 5"""),
+}
 
-print("Q3 SLICE: the Groups segment, both hotels, whole window")
-print(con.execute("""
-    SELECT h.HotelCode, COUNT(DISTINCT f.BookingId) AS group_bookings,
-           SUM(f.RevenueRealised) AS rev, AVG(f.ADR) AS avg_adr
-    FROM fact_room_night f JOIN dim_hotel h USING (HotelKey)
-    JOIN dim_market_segment s USING (MarketSegmentKey)
-    WHERE s.MarketSegment = 'Groups'
-    GROUP BY 1""").fetchall())
 
-print("Q4 DICE: H2 x High season x 2017")
-print(con.execute("""
-    SELECT COUNT(DISTINCT f.BookingId) AS bookings, SUM(f.RevenueRealised) AS rev
-    FROM fact_room_night f JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
-    WHERE h.HotelCode = 'H2' AND d.Season = 'High' AND d.Year = 2017""").fetchall())
+def run(con) -> dict:
+    out = {}
+    for key, (title, sql) in QUERIES.items():
+        df = con.execute(sql).fetch_df()
+        out[key] = df
+        print(f"\n{title}")
+        print(df.to_string(index=False))
+    return out
 
-print("Q5 SHOW-UP RATE: by hotel and season at cut-off h=7 (M4's basis)")
-print(con.execute("""
-    WITH a AS (SELECT DISTINCT BookingId, ArrivalDateKey, CancelDateKey, IsCanceled, LeadTime,
-                      CASE WHEN BookingId LIKE 'H1%' THEN 'H1' ELSE 'H2' END AS hc
-               FROM fact_room_night)
-    SELECT a.hc, d.Season,
-           SUM(CASE WHEN a.IsCanceled = 0 THEN 1 ELSE 0 END)::DOUBLE / COUNT(*) AS showup_rate
-    FROM a JOIN dim_date d ON d.DateKey = a.ArrivalDateKey
-    WHERE a.ArrivalDateKey - a.LeadTime <= a.ArrivalDateKey - 7
-      AND (a.IsCanceled = 0 OR a.CancelDateKey > a.ArrivalDateKey - 7)
-    GROUP BY 1, 2 ORDER BY 1, 2""").fetchall())
 
-print("Q6 GROUP SHARE: group vs transient revenue by hotel and season")
-print(con.execute("""
-    SELECT h.HotelCode, d.Season,
-           SUM(CASE WHEN s.MarketSegment = 'Groups' THEN f.RevenueRealised ELSE 0 END)
-             / SUM(f.RevenueRealised) AS group_share
-    FROM fact_room_night f JOIN dim_hotel h USING (HotelKey)
-    JOIN dim_date d USING (DateKey) JOIN dim_market_segment s USING (MarketSegmentKey)
-    WHERE f.IsCanceled = 0
-    GROUP BY 1, 2 ORDER BY 1, 2""").fetchall())
-
-print("Q7 DAY-OF-WEEK: average rooms sold (H1)")
-print(con.execute("""
-    SELECT d.DayName, AVG(o.rooms) AS avg_rooms
-    FROM (SELECT HotelKey, DateKey, SUM(RoomsSold) AS rooms
-          FROM fact_daily_occupancy GROUP BY 1, 2) o
-    JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
-    WHERE h.HotelCode = 'H1' AND d.DateKey <= 20170831
-    GROUP BY 1, d.DayOfWeek ORDER BY d.DayOfWeek""").fetchall())
-
-print("Q8 LEAD TIME: median by market segment (H1)")
-print(con.execute("""
-    SELECT s.MarketSegment, median(f.LeadTime) AS med_lead
-    FROM (SELECT BookingId, ANY_VALUE(LeadTime) AS LeadTime,
-                 ANY_VALUE(MarketSegmentKey) AS MarketSegmentKey, ANY_VALUE(HotelKey) AS HotelKey
-          FROM fact_room_night GROUP BY 1) f
-    JOIN dim_hotel h USING (HotelKey) JOIN dim_market_segment s USING (MarketSegmentKey)
-    WHERE h.HotelCode = 'H1'
-    GROUP BY 1 ORDER BY 2 DESC LIMIT 5""").fetchall())
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--db", default=str(ROOT / "warehouse" / "hotel_rm.duckdb"))
+    args = ap.parse_args()
+    con = duckdb.connect(args.db, read_only=True)
+    run(con)
+    con.close()
