@@ -19,6 +19,7 @@ the window are included). Stress levels 100% / 90% / 80% of estimated capacity.
 import json
 import sys
 from collections import defaultdict
+from datetime import timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,27 +35,32 @@ ARR_FROM, ARR_TO = 20160601, 20170831  # arrivals window (31-day lookback for sp
 
 
 def load_bookings(con, hotel):
-    """One row per booking: arrival, nights, kept, ADR, booking date."""
+    """One row per booking: arrival (a real date), nights, kept, ADR, booking time."""
     return con.execute("""
-        SELECT f.BookingId,
-               MIN(f.DateKey) AS arr,
-               COUNT(*) AS n_nights,
-               ANY_VALUE(f.IsCanceled) AS canceled,
-               ANY_VALUE(f.ADR) AS adr,
-               MIN(f.DateKey) - ANY_VALUE(f.LeadTime) AS bdate
-        FROM fact_room_night f JOIN dim_hotel h USING (HotelKey)
-        WHERE h.HotelCode = ?
-        GROUP BY f.BookingId HAVING MIN(f.DateKey) BETWEEN ? AND ?
-        ORDER BY bdate""", [hotel, ARR_FROM, ARR_TO]).fetchall()
+        SELECT b.BookingId,
+               b.ArrivalDate,
+               b.Nights,
+               b.IsCanceled,
+               b.ADR,
+               b.ArrivalDate - b.LeadTime * INTERVAL 1 DAY AS bdate
+        FROM v_booking b JOIN dim_hotel h USING (HotelKey)
+        WHERE h.HotelCode = ? AND b.ArrivalDateKey BETWEEN ? AND ?
+        ORDER BY bdate, b.BookingId""", [hotel, ARR_FROM, ARR_TO]).fetchall()
 
 
 def replay(bookings, dates_idx, L_of_night, C, r_of_night, c_w, window):
-    """Run one policy; returns totals. L_of_night: date -> limit (or None = inf)."""
+    """Run one policy; returns totals. L_of_night: date-key -> limit (None = inf).
+
+    Stay nights are enumerated on the calendar (arrival date + i days) and then
+    converted to DateKeys -- never by adding integers to a YYYYMMDD key, which
+    would silently drop every night that crosses a month boundary.
+    """
     accepted_counts = defaultdict(int)      # date -> accepted bookings covering it
     surv_counts = defaultdict(int)          # date -> kept bookings covering it
     for bid, arr, n_nights, canceled, adr, bdate in bookings:
-        nights = [arr + i for i in range(n_nights)]
-        limit = L_of_night(arr)
+        nights = [int((arr + timedelta(days=i)).strftime("%Y%m%d"))
+                  for i in range(n_nights)]
+        limit = L_of_night(int(arr.strftime("%Y%m%d")))
         if limit is not None and any(accepted_counts[d] >= limit for d in nights):
             continue                          # rejected: some covered night is full
         for d in nights:

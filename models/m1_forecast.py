@@ -19,12 +19,12 @@ DATA_END = 20170831  # canonical analysis window (paper arrival dates end 2017-0
 
 def read_series(con, hotel: str) -> pd.Series:
     """Dense nightly rooms-sold series (kept bookings) for one hotel,
-    within the canonical analysis window."""
+    within the canonical analysis window, from the shared warehouse view."""
     df = con.execute("""
-        SELECT o.DateKey, SUM(o.RoomsSold) AS rooms
-        FROM fact_daily_occupancy o JOIN dim_hotel h USING (HotelKey)
-        WHERE h.HotelCode = ? AND o.DateKey <= ?
-        GROUP BY o.DateKey ORDER BY o.DateKey""",
+        SELECT v.DateKey, v.RoomsSold AS rooms
+        FROM v_daily_hotel v JOIN dim_hotel h USING (HotelKey)
+        WHERE h.HotelCode = ? AND v.DateKey <= ?
+        ORDER BY v.DateKey""",
         [hotel, DATA_END]).fetch_df()
     idx = pd.to_datetime(df["DateKey"].astype(str), format="%Y%m%d")
     return pd.Series(df["rooms"].to_numpy(dtype=float), index=idx)
@@ -72,7 +72,7 @@ def run(con, params: dict) -> dict:
     if method == "auto":
         method = best_method(con, hotel)
     fc = METHODS[method](series, horizon)
-    future = pd.date_range(series.index[-1] + pd.Timedelta(days=1), periods=horizon)
+    future = pd.date_range(series.index[-1] + pd.offsets.Day(1), periods=horizon)
 
     return {
         "model_id": "M1",
@@ -106,15 +106,15 @@ def backtest(con, hotel: str, horizon: int = 28, n_cutoffs: int = 12,
     """Rolling monthly cut-offs: at each, train on data up to the cut-off,
     forecast the next `horizon` days, score against the realised demand."""
     series = read_series(con, hotel)
-    cutoffs = pd.date_range(series.index[-1] - pd.Timedelta(days=horizon * n_cutoffs + 30),
-                            series.index[-1] - pd.Timedelta(days=horizon), freq="30D")[-n_cutoffs:]
+    cutoffs = pd.date_range(series.index[-1] - pd.offsets.Day(horizon * n_cutoffs + 30),
+                            series.index[-1] - pd.offsets.Day(horizon), freq="30D")[-n_cutoffs:]
     cutoffs = [c for c in cutoffs if len(series[:c]) >= 400]
 
     rows = []
     for method in methods:
         errs = []
         for c in cutoffs:
-            train, test = series[:c], series[c + pd.Timedelta(days=1): c + pd.Timedelta(days=horizon)]
+            train, test = series[:c], series[c + pd.offsets.Day(1): c + pd.offsets.Day(horizon)]
             if len(test) < horizon:
                 continue
             fc = METHODS[method](train, horizon)

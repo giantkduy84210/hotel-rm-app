@@ -1,0 +1,1747 @@
+{
+  "source": {
+    "data_dir": "D:\\Study\\HCMUT\\Semester\\HK261\\DW & DSS\\hotel-rm-app\\data\\raw",
+    "raw_rows": 119390,
+    "clean_rows": 118553,
+    "booking_nights": 408381,
+    "window": {
+      "arrival_min": "2015-07-01",
+      "arrival_max": "2017-08-31",
+      "stay_max": "2017-09-13",
+      "days": 806
+    }
+  },
+  "reconciliation": {
+    "raw_rows": {
+      "found": 119390,
+      "expected": 119390
+    },
+    "clean_rows": {
+      "found": 118553,
+      "expected": 118553
+    },
+    "booking_nights": {
+      "found": 408381,
+      "expected": 408381
+    },
+    "negative_adr": {
+      "found": 1,
+      "expected": 1
+    },
+    "extreme_adr": {
+      "found": 1,
+      "expected": 1
+    },
+    "impossible_party": {
+      "found": 190,
+      "expected": 190
+    },
+    "zero_nights": {
+      "found": 645,
+      "expected": 645
+    }
+  },
+  "columns": [
+    {
+      "column": "IsCanceled",
+      "dtype": "int64",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 2,
+      "min": 0,
+      "median": 0.0,
+      "mean": 0.3704,
+      "max": 1
+    },
+    {
+      "column": "LeadTime",
+      "dtype": "int64",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 479,
+      "min": 0,
+      "median": 69.0,
+      "mean": 104.0114,
+      "max": 737
+    },
+    {
+      "column": "ArrivalDateYear",
+      "dtype": "int64",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 3,
+      "min": 2015,
+      "median": 2016.0,
+      "mean": 2016.1566,
+      "max": 2017
+    },
+    {
+      "column": "ArrivalDateMonth",
+      "dtype": "object",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 12,
+      "top_values": "August (13,877); July (12,661); May (11,791)"
+    },
+    {
+      "column": "ArrivalDateWeekNumber",
+      "dtype": "int64",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 53,
+      "min": 1,
+      "median": 28.0,
+      "mean": 27.1652,
+      "max": 53
+    },
+    {
+      "column": "ArrivalDateDayOfMonth",
+      "dtype": "int64",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 31,
+      "min": 1,
+      "median": 16.0,
+      "mean": 15.7982,
+      "max": 31
+    },
+    {
+      "column": "StaysInWeekendNights",
+      "dtype": "int64",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 17,
+      "min": 0,
+      "median": 1.0,
+      "mean": 0.9276,
+      "max": 19
+    },
+    {
+      "column": "StaysInWeekNights",
+      "dtype": "int64",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 35,
+      "min": 0,
+      "median": 2.0,
+      "mean": 2.5003,
+      "max": 50
+    },
+    {
+      "column": "Adults",
+      "dtype": "int64",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 14,
+      "min": 0,
+      "median": 2.0,
+      "mean": 1.8564,
+      "max": 55
+    },
+    {
+      "column": "Children",
+      "dtype": "float64",
+      "missing": 4,
+      "missing_pct": 0.0,
+      "unique": 5,
+      "min": 0.0,
+      "median": 0.0,
+      "mean": 0.1039,
+      "max": 10.0
+    },
+    {
+      "column": "Babies",
+      "dtype": "int64",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 5,
+      "min": 0,
+      "median": 0.0,
+      "mean": 0.0079,
+      "max": 10
+    },
+    {
+      "column": "Meal",
+      "dtype": "object",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 5,
+      "top_values": "BB (92,310); HB (14,463); SC (10,650)"
+    },
+    {
+      "column": "Country",
+      "dtype": "object",
+      "missing": 488,
+      "missing_pct": 0.41,
+      "unique": 177,
+      "top_values": "PRT (48,590); GBR (12,129); FRA (10,415)"
+    },
+    {
+      "column": "MarketSegment",
+      "dtype": "object",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 8,
+      "top_values": "Online TA (56,477); Offline TA/TO (24,219); Groups (19,811)"
+    },
+    {
+      "column": "DistributionChannel",
+      "dtype": "object",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 5,
+      "top_values": "TA/TO (97,870); Direct (14,645); Corporate (6,677)"
+    },
+    {
+      "column": "IsRepeatedGuest",
+      "dtype": "int64",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 2,
+      "min": 0,
+      "median": 0.0,
+      "mean": 0.0319,
+      "max": 1
+    },
+    {
+      "column": "PreviousCancellations",
+      "dtype": "int64",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 15,
+      "min": 0,
+      "median": 0.0,
+      "mean": 0.0871,
+      "max": 26
+    },
+    {
+      "column": "PreviousBookingsNotCanceled",
+      "dtype": "int64",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 73,
+      "min": 0,
+      "median": 0.0,
+      "mean": 0.1371,
+      "max": 72
+    },
+    {
+      "column": "ReservedRoomType",
+      "dtype": "object",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 10,
+      "top_values": "A (85,994); D (19,201); E (6,535)"
+    },
+    {
+      "column": "AssignedRoomType",
+      "dtype": "object",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 12,
+      "top_values": "A (74,053); D (25,322); E (7,806)"
+    },
+    {
+      "column": "BookingChanges",
+      "dtype": "int64",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 21,
+      "min": 0,
+      "median": 0.0,
+      "mean": 0.2211,
+      "max": 21
+    },
+    {
+      "column": "DepositType",
+      "dtype": "object",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 3,
+      "top_values": "No Deposit (104,641); Non Refund (14,587); Refundable (162)"
+    },
+    {
+      "column": "Agent",
+      "dtype": "object",
+      "missing": 16340,
+      "missing_pct": 13.69,
+      "unique": 333,
+      "top_values": "9 (31,961); 240 (13,922); 1 (7,191)"
+    },
+    {
+      "column": "Company",
+      "dtype": "object",
+      "missing": 112593,
+      "missing_pct": 94.31,
+      "unique": 352,
+      "top_values": "40 (927); 223 (784); 67 (267)"
+    },
+    {
+      "column": "DaysInWaitingList",
+      "dtype": "int64",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 128,
+      "min": 0,
+      "median": 0.0,
+      "mean": 2.3211,
+      "max": 391
+    },
+    {
+      "column": "CustomerType",
+      "dtype": "object",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 4,
+      "top_values": "Transient (89,613); Transient-Party (25,124); Contract (4,076)"
+    },
+    {
+      "column": "ADR",
+      "dtype": "float64",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 8879,
+      "min": -6.38,
+      "median": 94.575,
+      "mean": 101.8311,
+      "max": 5400.0
+    },
+    {
+      "column": "RequiredCarParkingSpaces",
+      "dtype": "int64",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 5,
+      "min": 0,
+      "median": 0.0,
+      "mean": 0.0625,
+      "max": 8
+    },
+    {
+      "column": "TotalOfSpecialRequests",
+      "dtype": "int64",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 6,
+      "min": 0,
+      "median": 0.0,
+      "mean": 0.5714,
+      "max": 5
+    },
+    {
+      "column": "ReservationStatus",
+      "dtype": "object",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 3,
+      "top_values": "Check-Out (75,166); Canceled (43,017); No-Show (1,207)"
+    },
+    {
+      "column": "ReservationStatusDate",
+      "dtype": "object",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 926,
+      "top_values": "2015-10-21 (1,461); 2015-07-06 (805); 2016-11-25 (790)"
+    },
+    {
+      "column": "HotelCode",
+      "dtype": "object",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 2,
+      "top_values": "H2 (79,330); H1 (40,060)"
+    }
+  ],
+  "business_profile": [
+    {
+      "hotel": "H1",
+      "bookings": 39655,
+      "cancellation_rate": 0.2799,
+      "kept_bookings": 28555,
+      "room_nights": 119814,
+      "rooms_available": 150722,
+      "revenue_eur": 11601634.0,
+      "adr_eur": 96.83,
+      "occupancy": 0.7949,
+      "revpar_eur": 76.97,
+      "avg_nights": 4.2,
+      "avg_lead_time": 79.4,
+      "avg_party": 1.96
+    },
+    {
+      "hotel": "H2",
+      "bookings": 78898,
+      "cancellation_rate": 0.4191,
+      "kept_bookings": 45833,
+      "room_nights": 134468,
+      "rooms_available": 182156,
+      "revenue_eur": 14385342.0,
+      "adr_eur": 106.98,
+      "occupancy": 0.7382,
+      "revpar_eur": 78.97,
+      "avg_nights": 2.93,
+      "avg_lead_time": 81.2,
+      "avg_party": 1.94
+    }
+  ],
+  "monthly": [
+    {
+      "hotel": "H1",
+      "month": "2015-07",
+      "room_nights": 4964,
+      "revenue": 622805.76,
+      "adr_eur": 125.46,
+      "days_present": 31,
+      "capacity": 187,
+      "occupancy": 0.8563,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2015-08",
+      "room_nights": 5561,
+      "revenue": 853703.63,
+      "adr_eur": 153.52,
+      "days_present": 31,
+      "capacity": 187,
+      "occupancy": 0.9593,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2015-09",
+      "room_nights": 5438,
+      "revenue": 483189.78,
+      "adr_eur": 88.85,
+      "days_present": 30,
+      "capacity": 187,
+      "occupancy": 0.9693,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2015-10",
+      "room_nights": 4852,
+      "revenue": 291579.08,
+      "adr_eur": 60.09,
+      "days_present": 31,
+      "capacity": 187,
+      "occupancy": 0.837,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2015-11",
+      "room_nights": 3292,
+      "revenue": 159162.61000000002,
+      "adr_eur": 48.35,
+      "days_present": 30,
+      "capacity": 187,
+      "occupancy": 0.5868,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2015-12",
+      "room_nights": 2678,
+      "revenue": 169591.31,
+      "adr_eur": 63.33,
+      "days_present": 31,
+      "capacity": 187,
+      "occupancy": 0.462,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2016-01",
+      "room_nights": 2109,
+      "revenue": 120315.21,
+      "adr_eur": 57.05,
+      "days_present": 31,
+      "capacity": 187,
+      "occupancy": 0.3638,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2016-02",
+      "room_nights": 3028,
+      "revenue": 155152.92,
+      "adr_eur": 51.24,
+      "days_present": 29,
+      "capacity": 187,
+      "occupancy": 0.5584,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2016-03",
+      "room_nights": 4319,
+      "revenue": 246926.91,
+      "adr_eur": 57.17,
+      "days_present": 31,
+      "capacity": 187,
+      "occupancy": 0.745,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2016-04",
+      "room_nights": 4652,
+      "revenue": 311662.41,
+      "adr_eur": 67.0,
+      "days_present": 30,
+      "capacity": 187,
+      "occupancy": 0.8292,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2016-05",
+      "room_nights": 5325,
+      "revenue": 367999.22,
+      "adr_eur": 69.11,
+      "days_present": 31,
+      "capacity": 187,
+      "occupancy": 0.9186,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2016-06",
+      "room_nights": 5375,
+      "revenue": 492518.87,
+      "adr_eur": 91.63,
+      "days_present": 30,
+      "capacity": 187,
+      "occupancy": 0.9581,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2016-07",
+      "room_nights": 5553,
+      "revenue": 767871.68,
+      "adr_eur": 138.28,
+      "days_present": 31,
+      "capacity": 187,
+      "occupancy": 0.9579,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2016-08",
+      "room_nights": 5612,
+      "revenue": 1014810.91,
+      "adr_eur": 180.83,
+      "days_present": 31,
+      "capacity": 187,
+      "occupancy": 0.9681,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2016-09",
+      "room_nights": 5405,
+      "revenue": 535535.29,
+      "adr_eur": 99.08,
+      "days_present": 30,
+      "capacity": 187,
+      "occupancy": 0.9635,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2016-10",
+      "room_nights": 5373,
+      "revenue": 370739.91,
+      "adr_eur": 69.0,
+      "days_present": 31,
+      "capacity": 187,
+      "occupancy": 0.9269,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2016-11",
+      "room_nights": 4052,
+      "revenue": 212374.38999999998,
+      "adr_eur": 52.41,
+      "days_present": 30,
+      "capacity": 187,
+      "occupancy": 0.7223,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2016-12",
+      "room_nights": 3222,
+      "revenue": 226879.95,
+      "adr_eur": 70.42,
+      "days_present": 31,
+      "capacity": 187,
+      "occupancy": 0.5558,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2017-01",
+      "room_nights": 3117,
+      "revenue": 174742.46,
+      "adr_eur": 56.06,
+      "days_present": 31,
+      "capacity": 187,
+      "occupancy": 0.5377,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2017-02",
+      "room_nights": 3670,
+      "revenue": 204465.42,
+      "adr_eur": 55.71,
+      "days_present": 28,
+      "capacity": 187,
+      "occupancy": 0.7009,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2017-03",
+      "room_nights": 5025,
+      "revenue": 284789.69,
+      "adr_eur": 56.67,
+      "days_present": 31,
+      "capacity": 187,
+      "occupancy": 0.8668,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2017-04",
+      "room_nights": 4924,
+      "revenue": 413280.33,
+      "adr_eur": 83.93,
+      "days_present": 30,
+      "capacity": 187,
+      "occupancy": 0.8777,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2017-05",
+      "room_nights": 5381,
+      "revenue": 435095.74,
+      "adr_eur": 80.86,
+      "days_present": 31,
+      "capacity": 187,
+      "occupancy": 0.9282,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2017-06",
+      "room_nights": 5237,
+      "revenue": 590282.86,
+      "adr_eur": 112.71,
+      "days_present": 30,
+      "capacity": 187,
+      "occupancy": 0.9335,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2017-07",
+      "room_nights": 5534,
+      "revenue": 914044.05,
+      "adr_eur": 165.17,
+      "days_present": 31,
+      "capacity": 187,
+      "occupancy": 0.9546,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2017-08",
+      "room_nights": 5604,
+      "revenue": 1104725.11,
+      "adr_eur": 197.13,
+      "days_present": 31,
+      "capacity": 187,
+      "occupancy": 0.9667,
+      "partial_month": false
+    },
+    {
+      "hotel": "H1",
+      "month": "2017-09",
+      "room_nights": 512,
+      "revenue": 77388.53,
+      "adr_eur": 151.15,
+      "days_present": 13,
+      "capacity": 187,
+      "occupancy": 0.2106,
+      "partial_month": true
+    },
+    {
+      "hotel": "H2",
+      "month": "2015-07",
+      "room_nights": 1028,
+      "revenue": 75614.09,
+      "adr_eur": 73.55,
+      "days_present": 31,
+      "capacity": 226,
+      "occupancy": 0.1467,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2015-08",
+      "room_nights": 3398,
+      "revenue": 275450.09,
+      "adr_eur": 81.06,
+      "days_present": 31,
+      "capacity": 226,
+      "occupancy": 0.485,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2015-09",
+      "room_nights": 5541,
+      "revenue": 592053.75,
+      "adr_eur": 106.85,
+      "days_present": 30,
+      "capacity": 226,
+      "occupancy": 0.8173,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2015-10",
+      "room_nights": 5530,
+      "revenue": 522119.25,
+      "adr_eur": 94.42,
+      "days_present": 31,
+      "capacity": 226,
+      "occupancy": 0.7893,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2015-11",
+      "room_nights": 2724,
+      "revenue": 197489.38,
+      "adr_eur": 72.5,
+      "days_present": 30,
+      "capacity": 226,
+      "occupancy": 0.4018,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2015-12",
+      "room_nights": 2628,
+      "revenue": 207103.64,
+      "adr_eur": 78.81,
+      "days_present": 31,
+      "capacity": 226,
+      "occupancy": 0.3751,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2016-01",
+      "room_nights": 2459,
+      "revenue": 194455.18,
+      "adr_eur": 79.08,
+      "days_present": 31,
+      "capacity": 226,
+      "occupancy": 0.351,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2016-02",
+      "room_nights": 3721,
+      "revenue": 306282.94,
+      "adr_eur": 82.31,
+      "days_present": 29,
+      "capacity": 226,
+      "occupancy": 0.5677,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2016-03",
+      "room_nights": 5714,
+      "revenue": 501287.17,
+      "adr_eur": 87.73,
+      "days_present": 31,
+      "capacity": 226,
+      "occupancy": 0.8156,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2016-04",
+      "room_nights": 5796,
+      "revenue": 573929.71,
+      "adr_eur": 99.02,
+      "days_present": 30,
+      "capacity": 226,
+      "occupancy": 0.8549,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2016-05",
+      "room_nights": 6237,
+      "revenue": 689474.82,
+      "adr_eur": 110.55,
+      "days_present": 31,
+      "capacity": 226,
+      "occupancy": 0.8902,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2016-06",
+      "room_nights": 5823,
+      "revenue": 630082.43,
+      "adr_eur": 108.21,
+      "days_present": 30,
+      "capacity": 226,
+      "occupancy": 0.8588,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2016-07",
+      "room_nights": 6580,
+      "revenue": 744396.23,
+      "adr_eur": 113.13,
+      "days_present": 31,
+      "capacity": 226,
+      "occupancy": 0.9392,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2016-08",
+      "room_nights": 6768,
+      "revenue": 806291.93,
+      "adr_eur": 119.13,
+      "days_present": 31,
+      "capacity": 226,
+      "occupancy": 0.966,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2016-09",
+      "room_nights": 6451,
+      "revenue": 773244.95,
+      "adr_eur": 119.86,
+      "days_present": 30,
+      "capacity": 226,
+      "occupancy": 0.9515,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2016-10",
+      "room_nights": 6456,
+      "revenue": 723763.33,
+      "adr_eur": 112.11,
+      "days_present": 31,
+      "capacity": 226,
+      "occupancy": 0.9215,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2016-11",
+      "room_nights": 5240,
+      "revenue": 510731.39,
+      "adr_eur": 97.47,
+      "days_present": 30,
+      "capacity": 226,
+      "occupancy": 0.7729,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2016-12",
+      "room_nights": 4142,
+      "revenue": 395661.68,
+      "adr_eur": 95.52,
+      "days_present": 31,
+      "capacity": 226,
+      "occupancy": 0.5912,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2017-01",
+      "room_nights": 4074,
+      "revenue": 367325.19,
+      "adr_eur": 90.16,
+      "days_present": 31,
+      "capacity": 226,
+      "occupancy": 0.5815,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2017-02",
+      "room_nights": 4789,
+      "revenue": 441080.77,
+      "adr_eur": 92.1,
+      "days_present": 28,
+      "capacity": 226,
+      "occupancy": 0.7568,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2017-03",
+      "room_nights": 6292,
+      "revenue": 578767.57,
+      "adr_eur": 91.98,
+      "days_present": 31,
+      "capacity": 226,
+      "occupancy": 0.8981,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2017-04",
+      "room_nights": 6435,
+      "revenue": 796321.92,
+      "adr_eur": 123.75,
+      "days_present": 30,
+      "capacity": 226,
+      "occupancy": 0.9491,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2017-05",
+      "room_nights": 6566,
+      "revenue": 871091.85,
+      "adr_eur": 132.67,
+      "days_present": 31,
+      "capacity": 226,
+      "occupancy": 0.9372,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2017-06",
+      "room_nights": 6313,
+      "revenue": 822254.15,
+      "adr_eur": 130.25,
+      "days_present": 30,
+      "capacity": 226,
+      "occupancy": 0.9311,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2017-07",
+      "room_nights": 6740,
+      "revenue": 845161.57,
+      "adr_eur": 125.39,
+      "days_present": 31,
+      "capacity": 226,
+      "occupancy": 0.962,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2017-08",
+      "room_nights": 6769,
+      "revenue": 910577.35,
+      "adr_eur": 134.52,
+      "days_present": 31,
+      "capacity": 226,
+      "occupancy": 0.9662,
+      "partial_month": false
+    },
+    {
+      "hotel": "H2",
+      "month": "2017-09",
+      "room_nights": 254,
+      "revenue": 33329.67,
+      "adr_eur": 131.22,
+      "days_present": 13,
+      "capacity": 226,
+      "occupancy": 0.0865,
+      "partial_month": true
+    }
+  ],
+  "segment_mix": [
+    {
+      "hotel": "H1",
+      "segment": "Complementary",
+      "room_nights": 367,
+      "revenue": 2070.0,
+      "adr_eur": 5.64,
+      "share_nights": 0.0031
+    },
+    {
+      "hotel": "H1",
+      "segment": "Corporate",
+      "room_nights": 4198,
+      "revenue": 212237.0,
+      "adr_eur": 50.56,
+      "share_nights": 0.035
+    },
+    {
+      "hotel": "H1",
+      "segment": "Direct",
+      "room_nights": 19048,
+      "revenue": 2441588.0,
+      "adr_eur": 128.18,
+      "share_nights": 0.159
+    },
+    {
+      "hotel": "H1",
+      "segment": "Groups",
+      "room_nights": 13361,
+      "revenue": 888368.0,
+      "adr_eur": 66.49,
+      "share_nights": 0.1115
+    },
+    {
+      "hotel": "H1",
+      "segment": "Offline TA/TO",
+      "room_nights": 39094,
+      "revenue": 3105513.0,
+      "adr_eur": 79.44,
+      "share_nights": 0.3263
+    },
+    {
+      "hotel": "H1",
+      "segment": "Online TA",
+      "room_nights": 43746,
+      "revenue": 4951858.0,
+      "adr_eur": 113.2,
+      "share_nights": 0.3651
+    },
+    {
+      "hotel": "H2",
+      "segment": "Aviation",
+      "room_nights": 692,
+      "revenue": 70868.0,
+      "adr_eur": 102.41,
+      "share_nights": 0.0051
+    },
+    {
+      "hotel": "H2",
+      "segment": "Complementary",
+      "room_nights": 719,
+      "revenue": 2743.0,
+      "adr_eur": 3.82,
+      "share_nights": 0.0053
+    },
+    {
+      "hotel": "H2",
+      "segment": "Corporate",
+      "room_nights": 4311,
+      "revenue": 365655.0,
+      "adr_eur": 84.82,
+      "share_nights": 0.0321
+    },
+    {
+      "hotel": "H2",
+      "segment": "Direct",
+      "room_nights": 13666,
+      "revenue": 1656254.0,
+      "adr_eur": 121.2,
+      "share_nights": 0.1016
+    },
+    {
+      "hotel": "H2",
+      "segment": "Groups",
+      "room_nights": 11458,
+      "revenue": 980761.0,
+      "adr_eur": 85.6,
+      "share_nights": 0.0852
+    },
+    {
+      "hotel": "H2",
+      "segment": "Offline TA/TO",
+      "room_nights": 28646,
+      "revenue": 2553779.0,
+      "adr_eur": 89.15,
+      "share_nights": 0.213
+    },
+    {
+      "hotel": "H2",
+      "segment": "Online TA",
+      "room_nights": 74976,
+      "revenue": 8755281.0,
+      "adr_eur": 116.77,
+      "share_nights": 0.5576
+    }
+  ],
+  "segment_cancellation": [
+    {
+      "hotel": "H1",
+      "segment": "Complementary",
+      "bookings": 201,
+      "cancellation_rate": 0.1642
+    },
+    {
+      "hotel": "H1",
+      "segment": "Corporate",
+      "bookings": 2270,
+      "cancellation_rate": 0.1542
+    },
+    {
+      "hotel": "H1",
+      "segment": "Direct",
+      "bookings": 6428,
+      "cancellation_rate": 0.1357
+    },
+    {
+      "hotel": "H1",
+      "segment": "Groups",
+      "bookings": 5803,
+      "cancellation_rate": 0.4262
+    },
+    {
+      "hotel": "H1",
+      "segment": "Offline TA/TO",
+      "bookings": 7401,
+      "cancellation_rate": 0.1527
+    },
+    {
+      "hotel": "H1",
+      "segment": "Online TA",
+      "bookings": 17552,
+      "cancellation_rate": 0.3556
+    },
+    {
+      "hotel": "H2",
+      "segment": "Aviation",
+      "bookings": 231,
+      "cancellation_rate": 0.2208
+    },
+    {
+      "hotel": "H2",
+      "segment": "Complementary",
+      "bookings": 514,
+      "cancellation_rate": 0.1051
+    },
+    {
+      "hotel": "H2",
+      "segment": "Corporate",
+      "bookings": 2961,
+      "cancellation_rate": 0.2158
+    },
+    {
+      "hotel": "H2",
+      "segment": "Direct",
+      "bookings": 6016,
+      "cancellation_rate": 0.175
+    },
+    {
+      "hotel": "H2",
+      "segment": "Groups",
+      "bookings": 13955,
+      "cancellation_rate": 0.6894
+    },
+    {
+      "hotel": "H2",
+      "segment": "Offline TA/TO",
+      "bookings": 16642,
+      "cancellation_rate": 0.4305
+    },
+    {
+      "hotel": "H2",
+      "segment": "Online TA",
+      "bookings": 38577,
+      "cancellation_rate": 0.3754
+    },
+    {
+      "hotel": "H2",
+      "segment": "Undefined",
+      "bookings": 2,
+      "cancellation_rate": 1.0
+    }
+  ],
+  "lead_time": [
+    {
+      "hotel": "H1",
+      "segment": "Complementary",
+      "bookings": 201,
+      "median": 8.0,
+      "p90": 57.0,
+      "mean": 20.0
+    },
+    {
+      "hotel": "H1",
+      "segment": "Corporate",
+      "bookings": 2270,
+      "median": 6.0,
+      "p90": 47.0,
+      "mean": 17.8
+    },
+    {
+      "hotel": "H1",
+      "segment": "Direct",
+      "bookings": 6428,
+      "median": 12.0,
+      "p90": 162.0,
+      "mean": 48.5
+    },
+    {
+      "hotel": "H1",
+      "segment": "Groups",
+      "bookings": 5803,
+      "median": 162.0,
+      "p90": 337.0,
+      "mean": 167.5
+    },
+    {
+      "hotel": "H1",
+      "segment": "Offline TA/TO",
+      "bookings": 7401,
+      "median": 110.0,
+      "p90": 253.0,
+      "mean": 121.0
+    },
+    {
+      "hotel": "H1",
+      "segment": "Online TA",
+      "bookings": 17552,
+      "median": 55.0,
+      "p90": 212.0,
+      "mean": 83.8
+    },
+    {
+      "hotel": "H2",
+      "segment": "Aviation",
+      "bookings": 231,
+      "median": 3.0,
+      "p90": 11.0,
+      "mean": 4.5
+    },
+    {
+      "hotel": "H2",
+      "segment": "Complementary",
+      "bookings": 514,
+      "median": 2.0,
+      "p90": 26.7,
+      "mean": 11.4
+    },
+    {
+      "hotel": "H2",
+      "segment": "Corporate",
+      "bookings": 2961,
+      "median": 10.0,
+      "p90": 86.0,
+      "mean": 25.6
+    },
+    {
+      "hotel": "H2",
+      "segment": "Direct",
+      "bookings": 6016,
+      "median": 19.0,
+      "p90": 156.0,
+      "mean": 51.9
+    },
+    {
+      "hotel": "H2",
+      "segment": "Groups",
+      "bookings": 13955,
+      "median": 162.0,
+      "p90": 395.0,
+      "mean": 195.4
+    },
+    {
+      "hotel": "H2",
+      "segment": "Offline TA/TO",
+      "bookings": 16642,
+      "median": 110.0,
+      "p90": 315.0,
+      "mean": 142.1
+    },
+    {
+      "hotel": "H2",
+      "segment": "Online TA",
+      "bookings": 38577,
+      "median": 60.0,
+      "p90": 195.0,
+      "mean": 83.1
+    },
+    {
+      "hotel": "H2",
+      "segment": "Undefined",
+      "bookings": 2,
+      "median": 1.5,
+      "p90": 1.9,
+      "mean": 1.5
+    }
+  ],
+  "group_vs_transient": [
+    {
+      "HotelCode": "H1",
+      "group": "Group",
+      "room_nights": 13361,
+      "revenue": 888368.0,
+      "adr_eur": 66.49,
+      "share_nights": 0.1115
+    },
+    {
+      "HotelCode": "H1",
+      "group": "Other",
+      "room_nights": 367,
+      "revenue": 2070.0,
+      "adr_eur": 5.64,
+      "share_nights": 0.0031
+    },
+    {
+      "HotelCode": "H1",
+      "group": "Transient",
+      "room_nights": 106086,
+      "revenue": 10711196.0,
+      "adr_eur": 100.97,
+      "share_nights": 0.8854
+    },
+    {
+      "HotelCode": "H2",
+      "group": "Group",
+      "room_nights": 11458,
+      "revenue": 980761.0,
+      "adr_eur": 85.6,
+      "share_nights": 0.0852
+    },
+    {
+      "HotelCode": "H2",
+      "group": "Other",
+      "room_nights": 1411,
+      "revenue": 73611.0,
+      "adr_eur": 52.17,
+      "share_nights": 0.0105
+    },
+    {
+      "HotelCode": "H2",
+      "group": "Transient",
+      "room_nights": 121599,
+      "revenue": 13330969.0,
+      "adr_eur": 109.63,
+      "share_nights": 0.9043
+    }
+  ],
+  "showup": [
+    {
+      "cutoff_days": 1,
+      "hotel": "H1",
+      "season": "High",
+      "on_books": 7972,
+      "kept": 7857,
+      "showup_rate": 0.9856
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H1",
+      "season": "Low",
+      "on_books": 6706,
+      "kept": 6552,
+      "showup_rate": 0.977
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H1",
+      "season": "Shoulder",
+      "on_books": 11355,
+      "kept": 11173,
+      "showup_rate": 0.984
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H2",
+      "season": "High",
+      "on_books": 13972,
+      "kept": 13679,
+      "showup_rate": 0.979
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H2",
+      "season": "Low",
+      "on_books": 9937,
+      "kept": 9508,
+      "showup_rate": 0.9568
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H2",
+      "season": "Shoulder",
+      "on_books": 20486,
+      "kept": 20024,
+      "showup_rate": 0.9774
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H1",
+      "season": "High",
+      "on_books": 7251,
+      "kept": 7018,
+      "showup_rate": 0.9679
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H1",
+      "season": "Low",
+      "on_books": 4784,
+      "kept": 4491,
+      "showup_rate": 0.9388
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H1",
+      "season": "Shoulder",
+      "on_books": 9795,
+      "kept": 9401,
+      "showup_rate": 0.9598
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H2",
+      "season": "High",
+      "on_books": 13075,
+      "kept": 12212,
+      "showup_rate": 0.934
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H2",
+      "season": "Low",
+      "on_books": 8302,
+      "kept": 7512,
+      "showup_rate": 0.9048
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H2",
+      "season": "Shoulder",
+      "on_books": 18956,
+      "kept": 17531,
+      "showup_rate": 0.9248
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H1",
+      "season": "High",
+      "on_books": 6981,
+      "kept": 6546,
+      "showup_rate": 0.9377
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H1",
+      "season": "Low",
+      "on_books": 4185,
+      "kept": 3707,
+      "showup_rate": 0.8858
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H1",
+      "season": "Shoulder",
+      "on_books": 8973,
+      "kept": 8368,
+      "showup_rate": 0.9326
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H2",
+      "season": "High",
+      "on_books": 12787,
+      "kept": 11399,
+      "showup_rate": 0.8915
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H2",
+      "season": "Low",
+      "on_books": 7367,
+      "kept": 6360,
+      "showup_rate": 0.8633
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H2",
+      "season": "Shoulder",
+      "on_books": 18079,
+      "kept": 15938,
+      "showup_rate": 0.8816
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H1",
+      "season": "High",
+      "on_books": 6495,
+      "kept": 5813,
+      "showup_rate": 0.895
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H1",
+      "season": "Low",
+      "on_books": 3203,
+      "kept": 2536,
+      "showup_rate": 0.7918
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H1",
+      "season": "Shoulder",
+      "on_books": 8119,
+      "kept": 7271,
+      "showup_rate": 0.8956
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H2",
+      "season": "High",
+      "on_books": 12255,
+      "kept": 10207,
+      "showup_rate": 0.8329
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H2",
+      "season": "Low",
+      "on_books": 6013,
+      "kept": 4626,
+      "showup_rate": 0.7693
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H2",
+      "season": "Shoulder",
+      "on_books": 16289,
+      "kept": 13401,
+      "showup_rate": 0.8227
+    }
+  ],
+  "capacity": {
+    "estimate": {
+      "H1": 187,
+      "H2": 226
+    },
+    "top_nights": [
+      {
+        "HotelCode": "H1",
+        "StayDate": "2016-03-25",
+        "rooms_sold": 187
+      },
+      {
+        "HotelCode": "H1",
+        "StayDate": "2017-07-24",
+        "rooms_sold": 185
+      },
+      {
+        "HotelCode": "H1",
+        "StayDate": "2017-08-02",
+        "rooms_sold": 185
+      },
+      {
+        "HotelCode": "H1",
+        "StayDate": "2015-10-06",
+        "rooms_sold": 184
+      },
+      {
+        "HotelCode": "H1",
+        "StayDate": "2016-07-12",
+        "rooms_sold": 184
+      },
+      {
+        "HotelCode": "H2",
+        "StayDate": "2016-08-13",
+        "rooms_sold": 226
+      },
+      {
+        "HotelCode": "H2",
+        "StayDate": "2016-08-12",
+        "rooms_sold": 225
+      },
+      {
+        "HotelCode": "H2",
+        "StayDate": "2016-08-14",
+        "rooms_sold": 225
+      },
+      {
+        "HotelCode": "H2",
+        "StayDate": "2016-08-19",
+        "rooms_sold": 225
+      },
+      {
+        "HotelCode": "H2",
+        "StayDate": "2016-09-08",
+        "rooms_sold": 225
+      }
+    ]
+  },
+  "censoring": [
+    {
+      "HotelCode": "H1",
+      "bookings": 39655,
+      "bookings_beyond": 271,
+      "nights_beyond": 1747
+    },
+    {
+      "HotelCode": "H2",
+      "bookings": 78898,
+      "bookings_beyond": 312,
+      "nights_beyond": 1378
+    }
+  ],
+  "cancellation_identity": [
+    {
+      "HotelCode": "H1",
+      "ReservationStatus": "Canceled",
+      "bookings": 10831,
+      "canceled_sum": 10831
+    },
+    {
+      "HotelCode": "H1",
+      "ReservationStatus": "Check-Out",
+      "bookings": 28938,
+      "canceled_sum": 0
+    },
+    {
+      "HotelCode": "H1",
+      "ReservationStatus": "No-Show",
+      "bookings": 291,
+      "canceled_sum": 291
+    },
+    {
+      "HotelCode": "H2",
+      "ReservationStatus": "Canceled",
+      "bookings": 32186,
+      "canceled_sum": 32186
+    },
+    {
+      "HotelCode": "H2",
+      "ReservationStatus": "Check-Out",
+      "bookings": 46228,
+      "canceled_sum": 0
+    },
+    {
+      "HotelCode": "H2",
+      "ReservationStatus": "No-Show",
+      "bookings": 916,
+      "canceled_sum": 916
+    }
+  ],
+  "anomalies": {
+    "negative_adr": [
+      {
+        "HotelCode": "H1",
+        "ADR": -6.38,
+        "ReservedRoomType": "A",
+        "MarketSegment": "Groups",
+        "Adults": 2,
+        "Children": 0.0
+      }
+    ],
+    "extreme_adr": [
+      {
+        "HotelCode": "H2",
+        "ADR": 5400.0,
+        "ReservedRoomType": "A",
+        "MarketSegment": "Offline TA/TO",
+        "Adults": 2,
+        "Children": 0.0
+      }
+    ],
+    "adults_gt_20": [
+      {
+        "HotelCode": "H1",
+        "Adults": 40,
+        "Children": 0.0,
+        "Babies": 0,
+        "ADR": 0.0
+      },
+      {
+        "HotelCode": "H1",
+        "Adults": 26,
+        "Children": 0.0,
+        "Babies": 0,
+        "ADR": 0.0
+      },
+      {
+        "HotelCode": "H1",
+        "Adults": 50,
+        "Children": 0.0,
+        "Babies": 0,
+        "ADR": 0.0
+      },
+      {
+        "HotelCode": "H1",
+        "Adults": 26,
+        "Children": 0.0,
+        "Babies": 0,
+        "ADR": 0.0
+      },
+      {
+        "HotelCode": "H1",
+        "Adults": 26,
+        "Children": 0.0,
+        "Babies": 0,
+        "ADR": 0.0
+      }
+    ],
+    "zero_nights": 715
+  },
+  "cleaning_log": {
+    "negative_adr": 1,
+    "extreme_adr": 1,
+    "impossible_party": 190,
+    "zero_nights": 645,
+    "rows_in": 119390,
+    "rows_out": 118553
+  },
+  "missing_values": {
+    "IsCanceled": 0,
+    "LeadTime": 0,
+    "ArrivalDateYear": 0,
+    "ArrivalDateMonth": 0,
+    "ArrivalDateWeekNumber": 0,
+    "ArrivalDateDayOfMonth": 0,
+    "StaysInWeekendNights": 0,
+    "StaysInWeekNights": 0,
+    "Adults": 0,
+    "Children": 4,
+    "Babies": 0,
+    "Meal": 0,
+    "Country": 488,
+    "MarketSegment": 0,
+    "DistributionChannel": 0,
+    "IsRepeatedGuest": 0,
+    "PreviousCancellations": 0,
+    "PreviousBookingsNotCanceled": 0,
+    "ReservedRoomType": 0,
+    "AssignedRoomType": 0,
+    "BookingChanges": 0,
+    "DepositType": 0,
+    "Agent": 16340,
+    "Company": 112593,
+    "DaysInWaitingList": 0,
+    "CustomerType": 0,
+    "ADR": 0,
+    "RequiredCarParkingSpaces": 0,
+    "TotalOfSpecialRequests": 0,
+    "ReservationStatus": 0,
+    "ReservationStatusDate": 0,
+    "HotelCode": 0
+  },
+  "exact_duplicate_rows": 31994
+}

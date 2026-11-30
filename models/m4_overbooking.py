@@ -18,25 +18,24 @@ HOTEL_KEY = {"H1": 1, "H2": 2}
 
 def showup_probability(con, hotel: str, season: str, cutoff: int) -> dict:
     """p(h): share of on-the-books bookings (cut-off h days before arrival)
-    that finally showed up. Pooled over the season's arrival nights."""
+    that finally showed up. Pooled over the season's arrival nights.
+
+    Reads the shared v_booking view: one row per booking, with real calendar
+    dates, so the cut-off comparison is a date difference -- never arithmetic
+    on YYYYMMDD keys (which breaks across month boundaries).
+    """
     row = con.execute("""
-        WITH arrivals AS (
-            SELECT DISTINCT BookingId, ArrivalDateKey, CancelDateKey, IsCanceled, LeadTime
-            FROM fact_room_night
-        ),
-        onbooks AS (
-            SELECT a.* FROM arrivals a
-            JOIN dim_date d ON d.DateKey = a.ArrivalDateKey
-            JOIN dim_hotel h ON h.HotelKey = (CASE WHEN a.BookingId LIKE 'H1%' THEN 1 ELSE 2 END)
-            WHERE h.HotelCode = ?
-              AND d.Season = ?
-              AND a.ArrivalDateKey - a.LeadTime <= a.ArrivalDateKey - ?
-              AND (a.IsCanceled = 0
-                   OR a.CancelDateKey > a.ArrivalDateKey - ?)
-        )
         SELECT COUNT(*),
-               SUM(CASE WHEN IsCanceled = 0 THEN 1 ELSE 0 END)
-        FROM onbooks""", [hotel, season, cutoff, cutoff]).fetchone()
+               SUM(CASE WHEN b.IsCanceled = 0 THEN 1 ELSE 0 END)
+        FROM v_booking b
+        JOIN dim_hotel h USING (HotelKey)
+        JOIN dim_date ad ON ad.DateKey = b.ArrivalDateKey
+        WHERE h.HotelCode = ?
+          AND ad.Season = ?
+          AND b.LeadTime >= ?
+          AND (b.IsCanceled = 0
+               OR date_diff('day', b.CancelDate, ad.Date) < ?)""",
+        [hotel, season, cutoff, cutoff]).fetchone()
     on_books, kept = row[0], row[1]
     if not on_books:
         raise ValueError(f"no on-the-books bookings for {hotel} {season} at cut-off {cutoff}")
@@ -44,10 +43,9 @@ def showup_probability(con, hotel: str, season: str, cutoff: int) -> dict:
 
 
 def season_adr(con, hotel: str, season: str) -> float:
-    return con.execute("""
-        SELECT AVG(f.ADR) FROM fact_room_night f
-        JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
-        WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND d.Season = ?""",
+    """Realised ADR of a hotel-season, from the shared KPI view."""
+    return con.execute(
+        "SELECT ADR FROM v_kpi_season WHERE HotelCode = ? AND Season = ?",
         [hotel, season]).fetchone()[0]
 
 

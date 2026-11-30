@@ -224,6 +224,30 @@ def init_mbms(con: duckdb.DuckDBPyConnection) -> None:
              m["limitations"], m["method"], m["module_path"], m["version"],
              existing.get(m["model_id"]), now])
 
+    # Older schema versions inserted DEFAULT into run_id, which DuckDB resolves
+    # to NULL for a column without a default -- backfill those rows so the run
+    # history stays ordered and addressable.
+    backfill_run_ids(con)
+
+
+def backfill_run_ids(con: duckdb.DuckDBPyConnection) -> int:
+    """Give every logged run a usable id (old schema left run_id NULL)."""
+    n_null = con.execute(
+        "SELECT COUNT(*) FROM fact_scenario_run WHERE run_id IS NULL").fetchone()[0]
+    if not n_null:
+        return 0
+    con.execute("""
+        UPDATE fact_scenario_run
+        SET run_id = t.new_id
+        FROM (
+            SELECT rowid AS rid,
+                   COALESCE((SELECT MAX(run_id) FROM fact_scenario_run), 0)
+                   + ROW_NUMBER() OVER (ORDER BY run_at NULLS FIRST, model_id) AS new_id
+            FROM fact_scenario_run
+            WHERE run_id IS NULL) t
+        WHERE fact_scenario_run.rowid = t.rid""")
+    return int(n_null)
+
 
 # ----------------------------------------------------------------------
 # run_model: the execution, integration, and command processor
@@ -266,9 +290,12 @@ def run_model(con: duckdb.DuckDBPyConnection, model_id: str, params: dict,
     result = module.run(con, params)
 
     headline = result.get("headline_kpi")
+    # explicit run id: DuckDB has no identity column and DEFAULT would be NULL
+    run_id = con.execute(
+        "SELECT COALESCE(MAX(run_id), 0) + 1 FROM fact_scenario_run").fetchone()[0]
     con.execute(
-        "INSERT INTO fact_scenario_run VALUES (DEFAULT, ?, ?, ?, ?, ?, ?)",
-        [model_id, scenario_name, json.dumps(params, default=str),
+        "INSERT INTO fact_scenario_run VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [run_id, model_id, scenario_name, json.dumps(params, default=str),
          json.dumps(result, default=str), headline, datetime.now(timezone.utc)])
     return result
 

@@ -114,7 +114,7 @@ def run(con, params: dict) -> dict:
             pulp.lpSum(y[(ds, t)] for t in types)
             + pulp.lpSum(float(o["rooms"]) * z[i] for i, o in enumerate(offers)
                          if (pd.Timestamp(o["arrival"]).date() <= d.date()
-                             and d < pd.Timestamp(o["arrival"]) + pd.Timedelta(days=int(o["nights"])))),
+                             and d < pd.Timestamp(o["arrival"]) + pd.offsets.Day(int(o["nights"])))),
             sense=pulp.LpConstraintLE, name=f"capH_{d.strftime('%Y%m%d')}", rhs=C)
         prob += cap_hotel[d]
         for t in types:
@@ -123,7 +123,7 @@ def run(con, params: dict) -> dict:
                 + pulp.lpSum(float(o["rooms"]) * z[i] for i, o in enumerate(offers)
                               if o["room_type"] == t
                               and (pd.Timestamp(o["arrival"]).date() <= d.date()
-                                   and d < pd.Timestamp(o["arrival"]) + pd.Timedelta(days=int(o["nights"])))),
+                                   and d < pd.Timestamp(o["arrival"]) + pd.offsets.Day(int(o["nights"])))),
                 sense=pulp.LpConstraintLE, name=f"capT_{d.strftime('%Y%m%d')}_{t}",
                 rhs=float(K[t]))
             prob += cap_type[(ds, t)]
@@ -153,7 +153,7 @@ def run(con, params: dict) -> dict:
         ds = d.strftime("%Y-%m-%d")
         used_h = pulp.lpSum(float(o["rooms"]) * z2[i] for i, o in enumerate(offers)
                             if (pd.Timestamp(o["arrival"]).date() <= d.date()
-                                and d < pd.Timestamp(o["arrival"]) + pd.Timedelta(days=int(o["nights"]))))
+                                and d < pd.Timestamp(o["arrival"]) + pd.offsets.Day(int(o["nights"]))))
         con_h = pulp.LpConstraint(pulp.lpSum(y2[(ds, t)] for t in types) + used_h,
                                   sense=pulp.LpConstraintLE, name=f"capH_{d.strftime('%Y%m%d')}", rhs=C)
         prob2 += con_h
@@ -161,7 +161,7 @@ def run(con, params: dict) -> dict:
             used_t = pulp.lpSum(float(o["rooms"]) * z2[i] for i, o in enumerate(offers)
                                  if o["room_type"] == t
                                  and (pd.Timestamp(o["arrival"]).date() <= d.date()
-                                      and d < pd.Timestamp(o["arrival"]) + pd.Timedelta(days=int(o["nights"]))))
+                                      and d < pd.Timestamp(o["arrival"]) + pd.offsets.Day(int(o["nights"]))))
             con_t = pulp.LpConstraint(y2[(ds, t)] + used_t, sense=pulp.LpConstraintLE,
                                       name=f"capT_{d.strftime('%Y%m%d')}_{t}", rhs=float(K[t]))
             prob2 += con_t
@@ -173,8 +173,10 @@ def run(con, params: dict) -> dict:
     for d in dates:
         ds = d.strftime("%Y-%m-%d")
         for t in types:
-            c = prob2.get_constraint_by_name(f"capT_{d.strftime('%Y%m%d')}_{t}")
-            pi = c.pi if c.pi is not None else 0.0
+            # PuLP's constraints are a name -> constraint dict; older releases
+            # also offered get_constraint_by_name(), newer ones do not
+            c = prob2.constraints.get(f"capT_{d.strftime('%Y%m%d')}_{t}")
+            pi = c.pi if c is not None and c.pi is not None else 0.0
             if pi and pi > 1e-6:
                 bid_prices.append({"date": ds, "room_type": t,
                                    "bid_price": round(float(pi), 2)})

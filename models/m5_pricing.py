@@ -17,21 +17,14 @@ HOTEL_KEY = {"H1": 1, "H2": 2}
 
 
 def season_baselines(con, hotel: str, season: str) -> dict:
-    """occ_0, ADR_0, RevPAR_0 for one hotel and season, from the warehouse."""
-    row = con.execute("""
-        SELECT AVG(night_rooms)::DOUBLE, MAX(cap) FROM (
-            SELECT o.DateKey, SUM(o.RoomsSold) AS night_rooms, ANY_VALUE(o.Capacity) AS cap
-            FROM fact_daily_occupancy o
-            JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
-            WHERE h.HotelCode = ? AND d.Season = ?
-            GROUP BY o.DateKey)""", [hotel, season]).fetchone()
-    occ0 = row[0] / row[1]
-    adr0 = con.execute("""
-        SELECT AVG(f.ADR) FROM fact_room_night f
-        JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
-        WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND d.Season = ?""",
-        [hotel, season]).fetchone()[0]
-    return {"occ_0": float(occ0), "ADR_0": float(adr0), "RevPAR_0": float(occ0 * adr0)}
+    """occ_0, ADR_0, RevPAR_0 for one hotel and season, from the shared
+    v_kpi_season view (ratio-of-sums, so the three numbers are consistent)."""
+    row = con.execute(
+        "SELECT Occupancy, ADR, RevPAR FROM v_kpi_season "
+        "WHERE HotelCode = ? AND Season = ?", [hotel, season]).fetchone()
+    if row is None:
+        raise ValueError(f"no season baseline for {hotel} {season}")
+    return {"occ_0": float(row[0]), "ADR_0": float(row[1]), "RevPAR_0": float(row[2])}
 
 
 def required_adr(occ0: float, adr0: float, e: float, target: float) -> float:

@@ -91,7 +91,19 @@ def get_con():
 
 
 HOTELS = ("H1", "H2")
+
+if not Path(DB_PATH).exists():
+    st.error("The warehouse is missing. Run `python scripts/fetch_data.py` once, then "
+             "`python etl.py` to build `warehouse/hotel_rm.duckdb`, and reload this page.")
+    st.stop()
+
 con = get_con()
+try:
+    con.execute("SELECT 1 FROM v_booking LIMIT 1")
+except Exception:
+    st.error("This warehouse was built by an older ETL (the shared views are missing). "
+             "Re-run `python etl.py` to rebuild it — the run history is preserved.")
+    st.stop()
 
 st.title("🏨 Revenue Management Workspace")
 st.caption("Two properties in Portugal — forecast demand, price rooms, and allocate "
@@ -106,11 +118,11 @@ st.caption("Two properties in Portugal — forecast demand, price rooms, and all
 def screen_analytics():
     st.header(f"Analytics — {hotel_name}")
     st.caption("Roll-up, drill-down, slice, and dice executed directly against the star "
-               "schema. This is the data path of the architecture: analytical SQL, no "
-               "model logic involved.")
+               "schema — the data path of the architecture, no model logic involved — plus "
+               "the warehouse inputs the models consume and the data-quality audit.")
 
-    tab_roll, tab_drill, tab_slice, tab_dice = st.tabs(
-        ["Roll-up", "Drill-down", "Slice", "Dice"])
+    tab_roll, tab_drill, tab_slice, tab_dice, tab_model, tab_dq = st.tabs(
+        ["Roll-up", "Drill-down", "Slice", "Dice", "Model inputs", "Data quality"])
 
     # -- Roll-up: aggregate the fact along the time hierarchy ------------
     with tab_roll:
@@ -245,6 +257,104 @@ def screen_analytics():
         else:
             st.info("Select at least one value on each dimension to build the sub-cube.")
 
+    # -- Model inputs: the warehouse statistics the models are parameterised by
+    with tab_model:
+        st.subheader("Show-up rate p(h) — the M4 input")
+        st.caption("One row per booking, read from `v_booking`: a booking is on the books at "
+                   "cut-off h if it was made at least h days before arrival and was either "
+                   "kept or cancelled after the cut-off. M4's booking limit is computed from "
+                   "this number, not from an assumption.")
+        show = []
+        for season in ("High", "Shoulder", "Low"):
+            row = {"Season": season}
+            for h in (1, 7, 14, 30):
+                row[f"h = {h}d"] = round(m4.showup_probability(con, hotel, season, h)["p"], 4)
+            show.append(row)
+        st.dataframe(pd.DataFrame(show), hide_index=True, width="stretch")
+
+        c1, c2 = st.columns(2)
+        with c1:
+            st.subheader("Booking window by segment")
+            st.caption("The Littlewood premise: discounted group demand arrives before "
+                       "full-fare transient demand. Median lead time proves it in the data.")
+            lead = con.execute("""
+                SELECT s.MarketSegment AS segment, COUNT(*) AS bookings,
+                       median(b.LeadTime) AS median_days,
+                       ROUND(quantile_cont(b.LeadTime, 0.90), 0) AS p90_days,
+                       ROUND(AVG(b.ADR), 2) AS adr_eur
+                FROM v_booking b
+                JOIN dim_hotel h USING (HotelKey)
+                JOIN dim_market_segment s USING (MarketSegmentKey)
+                WHERE h.HotelCode = ?
+                GROUP BY 1 ORDER BY median_days DESC""", [hotel]).fetch_df()
+            st.dataframe(lead, hide_index=True, width="stretch")
+        with c2:
+            st.subheader("Group vs transient")
+            st.caption("The business split the group-versus-transient decision acts on, "
+                       "using the segment flag in `dim_market_segment`.")
+            mix = con.execute("""
+                SELECT s.SegmentGroup AS business,
+                       SUM(CASE WHEN b.IsCanceled = 0 THEN b.Nights ELSE 0 END) AS room_nights,
+                       ROUND(SUM(b.RevenueRealised), 0) AS revenue_eur,
+                       ROUND(SUM(b.RevenueRealised)
+                             / NULLIF(SUM(CASE WHEN b.IsCanceled = 0 THEN b.Nights ELSE 0 END), 0),
+                             2) AS adr_eur
+                FROM v_booking b
+                JOIN dim_hotel h USING (HotelKey)
+                JOIN dim_market_segment s USING (MarketSegmentKey)
+                WHERE h.HotelCode = ?
+                GROUP BY 1 ORDER BY room_nights DESC""", [hotel]).fetch_df()
+            st.dataframe(mix, hide_index=True, width="stretch")
+
+    # -- Data quality: the audit tables written by the ETL
+    with tab_dq:
+        st.subheader("Warehouse audit")
+        run = con.execute("""
+            SELECT run_at, rows_raw, rows_clean, booking_nights, snapshot_rows,
+                   gates_passed, gates_total, duration_s, status
+            FROM etl_run ORDER BY run_at DESC LIMIT 1""").fetch_df()
+        if run.empty:
+            st.info("No ETL run recorded. Run `python etl.py` to build the warehouse.")
+        else:
+            r = run.iloc[0]
+            k1, k2, k3, k4 = st.columns(4)
+            k1.metric("Source bookings", f"{int(r.rows_raw):,}")
+            k2.metric("Clean bookings", f"{int(r.rows_clean):,}")
+            k3.metric("Booking-nights", f"{int(r.booking_nights):,}")
+            k4.metric("Dense snapshot rows", f"{int(r.snapshot_rows):,}")
+            st.caption(f"Built {r.run_at} in {r.duration_s:.1f}s · "
+                       f"{int(r.gates_passed)}/{int(r.gates_total)} gates passed · "
+                       f"status **{r.status}**")
+
+            gates = con.execute("""
+                SELECT gate_no AS "#", gate_name AS gate, passed, observed, expected
+                FROM dq_gate_result ORDER BY gate_no""").fetch_df()
+            gates["result"] = np.where(gates["passed"], "✅ PASS", "❌ FAIL")
+            st.dataframe(gates[["#", "gate", "result", "observed", "expected"]],
+                         hide_index=True, width="stretch")
+
+            left, right = st.columns(2)
+            with left:
+                st.subheader("Cleaning log")
+                rules = con.execute("""
+                    SELECT rule, rows_removed, rationale
+                    FROM cleaning_rule ORDER BY rows_removed DESC""").fetch_df()
+                st.dataframe(rules, hide_index=True, width="stretch")
+            with right:
+                st.subheader("Why the warehouse can be trusted")
+                st.markdown("""
+- The pipeline builds into a temporary file and **publishes only if all six gates pass**;
+  a failed gate leaves the previous warehouse untouched.
+- Every removed row is counted and explained above; the same log is written to
+  `warehouse/cleaning_log.json`.
+- The source fingerprint (row counts and anomaly counts) is checked by
+  `scripts/fetch_data.py` before the ETL runs.
+- `warehouse/etl_summary.json` records the source SHA-256, gate observations and headline
+  KPIs; `warehouse/schema.sql` is the generated DDL of the published star schema.
+- MBMS tables (`model_catalog`, `fact_scenario_run`) are **preserved across rebuilds**: a
+  data refresh does not erase the run history.
+""")
+
 
 # ======================================================================
 # Screen 1 -- Dashboard (intelligence)
@@ -253,32 +363,35 @@ def screen_dashboard():
     st.header(f"Dashboard — {hotel_name}")
     st.caption("What has happened: revenue, rate, occupancy, and cancellations, straight from the warehouse.")
     kpis = con.execute("""
-        SELECT SUM(f.RevenueRealised)::DOUBLE,
-               SUM(CASE WHEN f.IsCanceled = 0 THEN f.ADR * 1 ELSE 0 END)
-                 / NULLIF(SUM(f.IsCanceled = 0), 0),
-               SUM(f.IsCanceled = 0)::DOUBLE
-        FROM fact_room_night f JOIN dim_hotel h USING (HotelKey)
+        SELECT SUM(v.Revenue)::DOUBLE,
+               SUM(v.Revenue) / NULLIF(SUM(v.RoomsSold), 0),
+               SUM(v.RoomsSold)::DOUBLE,
+               SUM(v.Capacity)::DOUBLE
+        FROM v_daily_hotel v JOIN dim_hotel h USING (HotelKey)
         WHERE h.HotelCode = ?""", [hotel]).fetchone()
     # cancellation rate at BOOKING level (not booking-night weighted)
     cancel_rate = con.execute("""
         SELECT AVG(c) FROM (
-            SELECT BookingId, MAX(f.IsCanceled)::DOUBLE AS c
+            SELECT BookingId, MAX(IsCanceled)::DOUBLE AS c
             FROM fact_room_night f JOIN dim_hotel h USING (HotelKey)
             WHERE h.HotelCode = ? GROUP BY 1)""", [hotel]).fetchone()[0]
     cap = con.execute("SELECT CapacityEstimate FROM dim_hotel WHERE HotelCode = ?",
                       [hotel]).fetchone()[0]
     nights = con.execute("""
-        SELECT COUNT(DISTINCT o.DateKey) FROM fact_daily_occupancy o
+        SELECT COUNT(DISTINCT v.DateKey) FROM v_daily_hotel v
         JOIN dim_hotel h USING (HotelKey) WHERE h.HotelCode = ?""", [hotel]).fetchone()[0]
     n_bookings = con.execute("""
-        SELECT COUNT(DISTINCT BookingId) FROM fact_room_night f
+        SELECT COUNT(*) FROM v_booking b
         JOIN dim_hotel h USING (HotelKey) WHERE h.HotelCode = ?""", [hotel]).fetchone()[0]
 
-    occ_pct = 100 * kpis[2] / (cap * nights)
+    room_nights, available = kpis[2], kpis[3]
+    occ_pct = 100 * room_nights / available
+    revpar = kpis[0] / available
     kpi_items = [
         ("revenue", f"€{kpis[0]:,.0f}", "Realised revenue"),
         ("adr", f"€{kpis[1]:.2f}", "ADR (kept)"),
         ("occ", f"{occ_pct:.1f}%", "Occupancy (est.)"),
+        ("revpar", f"€{revpar:.2f}", "RevPAR"),
         ("cancel", f"{100 * cancel_rate:.1f}%", "Cancellation rate"),
     ]
     if "kpi_sel" not in st.session_state:
@@ -302,7 +415,7 @@ def screen_dashboard():
             formulas=[r"R_{\text{real}} \;=\; \sum_{\text{kept}} \left(\text{rate} \times \text{nights}\right)"],
             legend="kept = bookings whose guests actually stayed · rate × nights = what "
                    "that booking paid in total",
-            for_property=f"At H1: {int(kpis[2]):,} room-nights stayed, earning "
+            for_property=f"At H1: {int(room_nights):,} room-nights stayed, earning "
                          f"€{kpis[0]:,.0f}.",
             caveat="Room revenue only — restaurant, spa and other departments are "
                    "outside this dataset."),
@@ -313,7 +426,7 @@ def screen_dashboard():
             formulas=[r"\text{ADR} \;=\; \frac{\text{room revenue}}{\text{room-nights sold}}"],
             legend="A five-night booking weighs five times a one-night booking — a "
                    "revenue-weighted average, not the published rate.",
-            for_property=f"At H1: €{kpis[0]:,.0f} ÷ {int(kpis[2]):,} room-nights = "
+            for_property=f"At H1: €{kpis[0]:,.0f} ÷ {int(room_nights):,} room-nights = "
                          f"€{kpis[1]:.2f}.",
             caveat="Discounts and the guest mix move it: the same published rate can "
                    "yield different ADRs."),
@@ -323,10 +436,24 @@ def screen_dashboard():
             formulas=[r"\text{Occupancy} \;=\; \frac{\text{rooms sold}}{\text{rooms available}}"],
             legend="Rooms available counts every room on every night of the period — "
                    "sold or not.",
-            for_property=f"At H1: {int(kpis[2]):,} rooms sold ÷ ({cap} × {nights}) = "
+            for_property=f"At H1: {int(room_nights):,} rooms sold ÷ ({cap} × {nights}) = "
                          f"{occ_pct:.1f}%.",
             caveat="The room count is estimated from the busiest nights (the dataset "
                    "publishes no inventory), so treat the figure as a close estimate."),
+        "revpar": dict(
+            title="RevPAR",
+            definition="Revenue per available room — the single number that combines the "
+                       "rate decision and the occupancy outcome. It is the optimisation "
+                       "target of the whole system.",
+            formulas=[r"\text{RevPAR} \;=\; \frac{\text{room revenue}}{\text{rooms available}}",
+                      r"\text{RevPAR} \;=\; \text{ADR} \times \text{Occupancy}"],
+            legend="An empty room counts against you even when the rate is high: a hotel "
+                   "at €150 ADR and 60% occupancy (€90 RevPAR) beats one at €120 and 70% "
+                   "(€84).",
+            for_property=f"At H1: €{kpis[0]:,.0f} ÷ ({cap} × {nights:,}) = €{revpar:.2f}, "
+                         f"which is also ADR €{kpis[1]:.2f} × {occ_pct:.1f}%.",
+            caveat="Both ingredients are estimates in the same direction: occupancy uses "
+                   "the estimated capacity, so RevPAR inherits that caveat."),
         "cancel": dict(
             title="Cancellation rate",
             definition="The share of bookings that never became stays — cancelled or "
@@ -341,16 +468,19 @@ def screen_dashboard():
 
     sel = st.session_state.get("kpi_sel")
     if sel is None:
-        for col, (key, value, name) in zip(st.columns(4, gap="medium"), kpi_items):
+        for col, (key, value, name) in zip(st.columns(len(kpi_items), gap="medium"), kpi_items):
             with col:
                 _kpi_card(key, value, name)
     else:
         col_kpi, col_guide = st.columns([1.22, 1], gap="large")
         with col_kpi:
             for r in range(2):
-                row = st.columns(2)
-                for c in range(2):
-                    key, value, name = kpi_items[2 * r + c]
+                row = st.columns(3)
+                for c in range(3):
+                    idx = 3 * r + c
+                    if idx >= len(kpi_items):
+                        continue
+                    key, value, name = kpi_items[idx]
                     with row[c]:
                         _kpi_card(key, value, name)
         with col_guide:
@@ -368,16 +498,12 @@ def screen_dashboard():
     with left:
         st.subheader("Monthly revenue and ADR")
         df = con.execute("""
-            SELECT strftime(d.Date, '%Y-%m') AS month,
-                   SUM(f.RevenueRealised) AS revenue,
-                   SUM(f.RevenueRealised) / NULLIF(SUM(f.IsCanceled = 0), 0) AS adr
-            FROM fact_room_night f
-            JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
-            WHERE h.HotelCode = ?
-            GROUP BY 1 ORDER BY 1""", [hotel]).fetch_df()
+            SELECT Month, Revenue AS revenue, ADR AS adr
+            FROM v_kpi_monthly
+            WHERE HotelCode = ? ORDER BY Year, MonthNo""", [hotel]).fetch_df()
         fig = go.Figure()
-        fig.add_bar(x=df["month"], y=df["revenue"], name="revenue", yaxis="y")
-        fig.add_scatter(x=df["month"], y=df["adr"], name="ADR", yaxis="y2",
+        fig.add_bar(x=df["Month"], y=df["revenue"], name="revenue", yaxis="y")
+        fig.add_scatter(x=df["Month"], y=df["adr"], name="ADR", yaxis="y2",
                         mode="lines+markers")
         fig.update_layout(yaxis=dict(title="revenue €"),
                           yaxis2=dict(title="ADR €", overlaying="y", side="right"),
@@ -398,12 +524,12 @@ def screen_dashboard():
 
     st.subheader("Occupancy by season (show-up basis, estimated capacity)")
     df = con.execute("""
-        SELECT d.Season AS season, d.Date AS night, SUM(o.RoomsSold) AS rooms,
-               ANY_VALUE(o.Capacity) AS capacity
-        FROM fact_daily_occupancy o
+        SELECT d.Season AS season, d.Date AS night, v.RoomsSold AS rooms,
+               v.Capacity AS capacity
+        FROM v_daily_hotel v
         JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
-        WHERE h.HotelCode = ? AND d.DateKey <= 20170831
-        GROUP BY 1, 2 ORDER BY 2""", [hotel]).fetch_df()
+        WHERE h.HotelCode = ? AND d.InModelWindow = 1
+        ORDER BY d.Date""", [hotel]).fetch_df()
     fig = px.scatter(df, x="night", y="rooms", color="season",
                      hover_data=["capacity"], height=300)
     fig.add_hline(y=df["capacity"].max(), line_dash="dot",
@@ -421,6 +547,10 @@ nothing, so the figure counts only the stays that really happened.
 
 **Occupancy (est.)** — rooms sold ÷ rooms available. The dataset publishes no room count, so
 the inventory is estimated from the busiest nights (187 rooms at H1, 226 at H2).
+
+**RevPAR** — realised revenue ÷ rooms available, equivalently ADR × occupancy. It is the
+system's optimisation target: it charges an empty room against the property even when the
+rate is high.
 
 **Cancellation rate** — the share of bookings that were cancelled or no-show, counted per
 booking rather than per night.
@@ -467,7 +597,7 @@ def screen_forecast():
             SELECT d.Date AS night, SUM(o.RoomsSold) AS rooms
             FROM fact_daily_occupancy o
             JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
-            WHERE h.HotelCode = ? AND d.Date > DATE '2017-06-01' AND d.DateKey <= 20170831
+            WHERE h.HotelCode = ? AND d.Date > DATE '2017-06-01' AND d.InModelWindow = 1
             GROUP BY 1 ORDER BY 1""", [hotel]).fetch_df()
         fig = go.Figure()
         fig.add_scatter(x=hist["night"], y=hist["rooms"], name="realised (last 60 nights)")
