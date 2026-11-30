@@ -27,7 +27,7 @@ def _season_of(con, date) -> str:
     return row[0] if row else "Shoulder"
 
 
-_SIGMA_CACHE: dict = {}
+_SIGMA_CACHE: dict = {}   # hotel -> {"sigma": float, "source": "backtest" | "fallback"}
 
 
 def transient_inputs(con, hotel: str, date: str) -> dict:
@@ -67,13 +67,18 @@ def transient_inputs(con, hotel: str, date: str) -> dict:
                 m = _json.loads(raw)
                 hw_row = next((r for r in m.get(hotel, {}).get("metrics", [])
                                if r["method"] == "holt_winters"), None)
-                _SIGMA_CACHE[hotel] = hw_row["sigma_pooled"] if hw_row else 26.0
+                if hw_row:
+                    _SIGMA_CACHE[hotel] = {"sigma": hw_row["sigma_pooled"],
+                                           "source": "backtest"}
+                else:
+                    _SIGMA_CACHE[hotel] = {"sigma": 26.0, "source": "fallback"}
             else:
-                _SIGMA_CACHE[hotel] = 26.0
+                _SIGMA_CACHE[hotel] = {"sigma": 26.0, "source": "fallback"}
         except Exception:
-            _SIGMA_CACHE[hotel] = 26.0
+            _SIGMA_CACHE[hotel] = {"sigma": 26.0, "source": "fallback"}
     sigma = _SIGMA_CACHE[hotel]
-    return {"p_H": float(p_H), "mu": mu, "sigma": float(sigma), "season": season,
+    return {"p_H": float(p_H), "mu": mu, "sigma": float(sigma["sigma"]),
+            "sigma_source": sigma["source"], "season": season,
             "transient_share": float(transient_share)}
 
 
@@ -150,4 +155,8 @@ def run(con, params: dict) -> dict:
         "transient_share": round(defaults["transient_share"], 3),
         "season": defaults["season"],
         "headline_kpi": round(delta_total, 0),
+        "warnings": [] if defaults["sigma_source"] == "backtest" else [
+            "no stored M1 backtest found -- demand uncertainty (sigma) fell "
+            f"back to the hard-coded {defaults['sigma']:.1f} rooms instead of "
+            "the backtest's pooled error (run experiments/backtest_m1.py)"],
     }

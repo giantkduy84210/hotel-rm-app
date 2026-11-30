@@ -127,6 +127,7 @@ def run(con, params: dict) -> dict:
             "reason": exc.reason,
             "message": exc.message,
             "headline_kpi": None,
+            "warnings": [],
         }
     occ_req = occ0 * (a_req / adr0) ** e
 
@@ -168,4 +169,5 @@ def run(con, params: dict) -> dict:
         "tornado": tornado,
         "sensitivity": sensitivity_levels(occ0, adr0, e, target),
         "headline_kpi": round(a_req, 2),
+        "warnings": [],   # unreachable targets return a structured reason, not a warning
     }

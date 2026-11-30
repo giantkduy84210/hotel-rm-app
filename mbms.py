@@ -4,17 +4,22 @@ Model Base Management Subsystem (MBMS) -- the course topic.
 Implements the three relational organs declared in report Section 3.4:
   * model_catalog      -- the model directory (one row per model, carrying
                          the four-role variable declaration, the parameter
-                         schema the registry validates against, assumptions,
-                         limitations, method, version, metrics)
+                         schema the registry validates against, the result
+                         schema it validates every run's output against,
+                         assumptions, limitations, method, version, metrics)
   * run_model()        -- the execution / integration / command processor
                          (single entry point for every caller: UI, experiments,
-                         tests -- all validated against the catalog)
+                         tests -- parameters validated against params_schema,
+                         results validated against result_schema, every run
+                         logged with its model version and duration)
   * fact_scenario_run  -- the transaction log (parameters + result + headline
-                         KPI per execution -- the memory of every what-if)
+                         KPI + model version + duration per execution --
+                         the memory of every what-if)
 """
 
 import importlib
 import json
+import time
 from datetime import datetime, timezone
 
 import duckdb
@@ -43,6 +48,13 @@ CATALOG = [
             "horizon": {"type": "int", "min": 1, "max": 120, "default": 28},
             "method": {"type": "str", "values": ["auto", "holt_winters", "snaive7", "yoy_snaive364"],
                        "default": "auto"},
+        },
+        # the result contract: run_model() rejects any run whose keys are not
+        # exactly these -- the frontend's TS types and the report's figures
+        # are pinned to this set
+        "result_schema": {
+            "required": ["model_id", "hotel", "method", "horizon", "forecast",
+                         "total_rooms", "headline_kpi", "warnings"],
         },
         "assumptions": {
             "A1": "additive Holt-Winters with weekly (s=7) seasonality",
@@ -77,6 +89,13 @@ CATALOG = [
             "sigma": {"type": "float", "min": 0.01, "default": None},
             "p_H": {"type": "float", "min": 1, "max": 1000, "default": None},
         },
+        "result_schema": {
+            "required": ["model_id", "hotel", "arrival_date", "nights", "rooms",
+                         "p_L", "p_H", "mu", "sigma", "capacity", "y_star",
+                         "unprotected_capacity", "accept", "delta_revenue",
+                         "breakeven_rate", "transient_share", "season",
+                         "headline_kpi", "warnings"],
+        },
         "assumptions": {
             "A1": "discounted (group) demand arrives before full-fare demand (checkable: group lead times are longer)",
             "A2": "D_H normal; E[min(D,x)] via the normal-loss function",
@@ -103,7 +122,21 @@ CATALOG = [
             "hotel": {"type": "str", "values": ["H1", "H2"], "required": True},
             "start_date": {"type": "date", "required": True},
             "end_date": {"type": "date", "required": True},
-            "offers": {"type": "list", "required": True},
+            "offers": {"type": "list", "required": True, "items": {
+                # a typo'd offer key would otherwise surface as a KeyError
+                # (HTTP 500); validating the item shape here turns it into a
+                # plain parameter error (HTTP 422)
+                "arrival": {"type": "date", "required": True},
+                "nights": {"type": "int", "min": 1, "max": 30, "required": True},
+                "rooms": {"type": "int", "min": 1, "required": True},
+                "room_type": {"type": "str", "required": True},
+                "rate": {"type": "float", "min": 1, "required": True},
+            }},
+        },
+        "result_schema": {
+            "required": ["model_id", "hotel", "window", "optimal_revenue",
+                         "offers", "accepted_ids", "bid_prices",
+                         "headline_kpi", "warnings"],
         },
         "assumptions": {
             "A1": "point forecasts taken as given (certainty class; randomness handled upstream by M1/M2)",
@@ -136,6 +169,14 @@ CATALOG = [
             "mc_reps": {"type": "int", "min": 1000, "max": 100000, "default": 20000},
             "seed": {"type": "int", "default": 42},
         },
+        "result_schema": {
+            "required": ["model_id", "hotel", "season", "cutoff_days",
+                         "showup_probability", "showup_override_used", "on_books",
+                         "kept", "capacity", "adr", "walk_cost", "critical_ratio",
+                         "B_star", "overbooking_level", "hit_scan_bound",
+                         "expected_profit", "p_walk_at_least_one", "expected_walks",
+                         "mc", "headline_kpi", "warnings"],
+        },
         "assumptions": {
             "A1": "show-up probability estimated at a cut-off h days before arrival, from bookings still on the books",
             "A2": "walk cost is management-set (subjective per the literature); default 1.5x ADR",
@@ -165,6 +206,16 @@ CATALOG = [
             "elasticity": {"type": "float", "min": -0.99, "max": -0.01, "default": -0.8},
             "target_uplift": {"type": "float", "min": 0.01, "max": 2.0, "default": 0.20},
         },
+        # M5 answers in two shapes (reachable / unreachable): the required set
+        # is the intersection, the conditional keys of each shape are optional
+        "result_schema": {
+            "required": ["model_id", "hotel", "season", "elasticity", "baseline",
+                         "target_revpar", "target_uplift", "reachable",
+                         "headline_kpi", "warnings"],
+            "optional": ["required_adr", "adr_increase_pct",
+                         "occupancy_at_required_adr", "tornado", "sensitivity",
+                         "reason", "message"],
+        },
         "assumptions": {
             "A1": "constant-elasticity demand response occ(ADR) = occ_0 (ADR/ADR_0)^e",
             "A2": "elasticity NOT estimable from this data (no independent price variation) -- set by the manager, sensitivity shown by tornado",
@@ -181,6 +232,17 @@ CATALOG = [
 # ----------------------------------------------------------------------
 # Initialisation
 # ----------------------------------------------------------------------
+def _add_column_if_missing(con: duckdb.DuckDBPyConnection,
+                           table: str, column: str, ddl_type: str) -> None:
+    """In-place schema migration for the MBMS tables (the same preservation
+    policy the warehouse follows: existing rows are never dropped, new columns
+    are added; inserts and reads name their columns so column order cannot
+    matter)."""
+    cols = {r[0] for r in con.execute(f"DESCRIBE {table}").fetchall()}
+    if column not in cols:
+        con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl_type}")
+
+
 def init_mbms(con: duckdb.DuckDBPyConnection) -> None:
     con.execute("""
         CREATE TABLE IF NOT EXISTS model_catalog (
@@ -191,6 +253,7 @@ def init_mbms(con: duckdb.DuckDBPyConnection) -> None:
             classification VARCHAR,
             variables      VARCHAR,   -- JSON: the four-role declaration
             params_schema  VARCHAR,   -- JSON: what run_model() validates against
+            result_schema  VARCHAR,   -- JSON: the keys every run's result must have
             assumptions    VARCHAR,   -- JSON
             limitations    VARCHAR,
             method         VARCHAR,
@@ -207,8 +270,14 @@ def init_mbms(con: duckdb.DuckDBPyConnection) -> None:
             params        VARCHAR,   -- JSON: the full parameter set
             result        VARCHAR,   -- JSON: structured result
             headline_kpi  DOUBLE,
-            run_at        TIMESTAMP
+            run_at        TIMESTAMP,
+            model_version VARCHAR,   -- model_catalog.version of the code that ran
+            duration_ms   DOUBLE     -- wall-clock duration of the model call
         )""")
+    # migrate an existing warehouse in place (no rebuild required)
+    _add_column_if_missing(con, "model_catalog", "result_schema", "VARCHAR")
+    _add_column_if_missing(con, "fact_scenario_run", "model_version", "VARCHAR")
+    _add_column_if_missing(con, "fact_scenario_run", "duration_ms", "DOUBLE")
     now = datetime.now(timezone.utc)
     # preserve stored evaluation metrics across re-initialisation: every script
     # calls init_mbms(), and INSERT OR REPLACE would otherwise wipe the winners
@@ -217,10 +286,15 @@ def init_mbms(con: duckdb.DuckDBPyConnection) -> None:
         "SELECT model_id, metrics FROM model_catalog").fetchall())
     for m in CATALOG:
         con.execute(
-            "INSERT OR REPLACE INTO model_catalog VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            """INSERT OR REPLACE INTO model_catalog
+               (model_id, name, purpose, model_group, classification, variables,
+                params_schema, result_schema, assumptions, limitations, method,
+                module_path, version, metrics, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             [m["model_id"], m["name"], m["purpose"], m["model_group"],
              m["classification"], json.dumps(m["variables"]),
-             json.dumps(m["params_schema"]), json.dumps(m["assumptions"]),
+             json.dumps(m["params_schema"]), json.dumps(m["result_schema"]),
+             json.dumps(m["assumptions"]),
              m["limitations"], m["method"], m["module_path"], m["version"],
              existing.get(m["model_id"]), now])
     # backfill stable run ids for legacy rows: early inserts used DuckDB's
@@ -263,6 +337,55 @@ def backfill_run_ids(con: duckdb.DuckDBPyConnection) -> int:
 # ----------------------------------------------------------------------
 # run_model: the execution, integration, and command processor
 # ----------------------------------------------------------------------
+def _validate_value(model: dict, key: str, spec: dict, val) -> None:
+    """Validate one parameter value against its catalog spec."""
+    t = spec["type"]
+    if t == "str":
+        if not isinstance(val, str):
+            raise ValueError(f"[{model['model_id']}] {key} must be a string")
+        if "values" in spec and val not in spec["values"]:
+            raise ValueError(f"[{model['model_id']}] {key}={val!r} not in {spec['values']}")
+    elif t == "date":
+        if not isinstance(val, str):
+            raise ValueError(f"[{model['model_id']}] {key} must be an ISO date string (YYYY-MM-DD)")
+        try:
+            datetime.strptime(val, "%Y-%m-%d")
+        except ValueError:
+            raise ValueError(
+                f"[{model['model_id']}] {key}={val!r} is not a valid ISO date (YYYY-MM-DD)")
+    elif t in ("int", "float"):
+        if not isinstance(val, (int, float)) or isinstance(val, bool):
+            raise ValueError(f"[{model['model_id']}] {key} must be numeric")
+        if t == "int" and not float(val).is_integer():
+            # e.g. horizon=2.5 used to be silently truncated to 2
+            raise ValueError(f"[{model['model_id']}] {key} must be a whole number, got {val}")
+        if "min" in spec and val < spec["min"]:
+            raise ValueError(f"[{model['model_id']}] {key}={val} < min {spec['min']}")
+        if "max" in spec and val > spec["max"]:
+            raise ValueError(f"[{model['model_id']}] {key}={val} > max {spec['max']}")
+    elif t == "list":
+        if not isinstance(val, list):
+            raise ValueError(f"[{model['model_id']}] {key} must be a list")
+        items_spec = spec.get("items")
+        if not items_spec:
+            return
+        for i, item in enumerate(val):
+            if not isinstance(item, dict):
+                raise ValueError(f"[{model['model_id']}] {key}[{i}] must be an object")
+            for sub_key, sub_spec in items_spec.items():
+                if sub_spec.get("required") and item.get(sub_key) is None:
+                    raise ValueError(
+                        f"[{model['model_id']}] {key}[{i}] is missing required field: {sub_key}")
+            for sub_key in item:
+                if sub_key not in items_spec:
+                    raise ValueError(
+                        f"[{model['model_id']}] {key}[{i}] has unknown field: {sub_key}")
+            for sub_key, sub_spec in items_spec.items():
+                sub_val = item.get(sub_key)
+                if sub_val is not None:
+                    _validate_value(model, f"{key}[{i}].{sub_key}", sub_spec, sub_val)
+
+
 def _validate(model: dict, params: dict) -> None:
     schema = model["params_schema"]
     for key, spec in schema.items():
@@ -271,34 +394,45 @@ def _validate(model: dict, params: dict) -> None:
     for key, val in params.items():
         if key not in schema:
             raise ValueError(f"[{model['model_id']}] unknown parameter: {key}")
-        spec = schema[key]
         if val is None:
             continue
-        t = spec["type"]
-        if t == "str" and "values" in spec and val not in spec["values"]:
-            raise ValueError(f"[{model['model_id']}] {key}={val!r} not in {spec['values']}")
-        if t in ("int", "float"):
-            if not isinstance(val, (int, float)) or isinstance(val, bool):
-                raise ValueError(f"[{model['model_id']}] {key} must be numeric")
-            if "min" in spec and val < spec["min"]:
-                raise ValueError(f"[{model['model_id']}] {key}={val} < min {spec['min']}")
-            if "max" in spec and val > spec["max"]:
-                raise ValueError(f"[{model['model_id']}] {key}={val} > max {spec['max']}")
+        _validate_value(model, key, schema[key], val)
+
+
+def _validate_result(model_id: str, result_schema: dict, result: dict) -> None:
+    """The result contract: every declared key present, no undeclared keys.
+    A model that renames or drops a field the interface reads fails here,
+    loudly, instead of rendering as undefined downstream."""
+    required = result_schema["required"]
+    optional = result_schema.get("optional", [])
+    allowed = set(required) | set(optional)
+    missing = [k for k in required if k not in result]
+    if missing:
+        raise ValueError(
+            f"[{model_id}] result contract violation: missing keys {missing}")
+    unknown = sorted(k for k in result if k not in allowed)
+    if unknown:
+        raise ValueError(
+            f"[{model_id}] result contract violation: undeclared keys {unknown} "
+            f"(add them to model_catalog.result_schema or remove them)")
 
 
 def run_model(con: duckdb.DuckDBPyConnection, model_id: str, params: dict,
               scenario_name: str | None = None) -> dict:
     """The single entry point every caller goes through (UI, experiments, tests)."""
     row = con.execute(
-        "SELECT model_id, module_path, params_schema FROM model_catalog WHERE model_id = ?",
-        [model_id]).fetchone()
+        """SELECT module_path, params_schema, result_schema, version
+           FROM model_catalog WHERE model_id = ?""", [model_id]).fetchone()
     if row is None:
         raise ValueError(f"unknown model: {model_id} (not in model_catalog)")
-    _, module_path, schema_json = row
+    module_path, schema_json, result_schema_json, version = row
     _validate({"model_id": model_id, "params_schema": json.loads(schema_json)}, params)
 
     module = importlib.import_module(module_path)
+    t0 = time.perf_counter()
     result = module.run(con, params)
+    duration_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    _validate_result(model_id, json.loads(result_schema_json), result)
 
     headline = result.get("headline_kpi")
     # stable pseudo-id: DuckDB has no identity column and DEFAULT would be
@@ -307,9 +441,13 @@ def run_model(con: duckdb.DuckDBPyConnection, model_id: str, params: dict,
     run_id = con.execute(
         "SELECT COALESCE(MAX(run_id), 0) + 1 FROM fact_scenario_run").fetchone()[0]
     con.execute(
-        "INSERT INTO fact_scenario_run VALUES (?, ?, ?, ?, ?, ?, ?)",
+        """INSERT INTO fact_scenario_run
+           (run_id, model_id, scenario_name, params, result, headline_kpi,
+            run_at, model_version, duration_ms)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         [run_id, model_id, scenario_name, json.dumps(params, default=str),
-         json.dumps(result, default=str), headline, datetime.now(timezone.utc)])
+         json.dumps(result, default=str), headline, datetime.now(timezone.utc),
+         version, duration_ms])
     return result
 
 

@@ -97,6 +97,13 @@ def run(con, params: dict) -> dict:
     K = _per_type_capacity(con, hotel)
     C = con.execute("SELECT CapacityEstimate FROM dim_hotel WHERE HotelCode = ?",
                     [hotel]).fetchone()[0]
+    # an offer for a room type with no capacity history cannot be priced or
+    # capacity-constrained -- reject with a plain message instead of crashing
+    for i, o in enumerate(offers):
+        if o["room_type"] not in K:
+            raise ValueError(
+                f"Offer {i + 1} asks for room type {o['room_type']!r}, which has "
+                f"no capacity history at {hotel} (known types: {', '.join(sorted(K))}).")
     shares = _transient_shares(con, hotel)
     D_hat = _forecast_per_night(con, hotel, dates)
 
@@ -105,13 +112,18 @@ def run(con, params: dict) -> dict:
     # fallback = mean of all known transient rates for this hotel+season
     _all_rates = _transient_rates(con, hotel, "Shoulder")
     _fallback_rate = float(np.mean(list(_all_rates.values()))) if _all_rates else 80.0
+    _rate_fallback_used: set = set()   # (room_type, season) pairs priced by the fallback
     types = sorted(K)
 
     def rate_for(t: str, d: pd.Timestamp) -> float:
         key = int(d.strftime("%Y%m%d"))
         season = con.execute("SELECT Season FROM dim_date WHERE DateKey = ?", [key]).fetchone()[0]
         if (t, season) not in rate_cache:
-            rate_cache[(t, season)] = _transient_rates(con, hotel, season).get(t, _fallback_rate)
+            rate = _transient_rates(con, hotel, season).get(t)
+            if rate is None:
+                rate = _fallback_rate
+                _rate_fallback_used.add((t, season))
+            rate_cache[(t, season)] = rate
         return rate_cache[(t, season)]
 
     prob = pulp.LpProblem("allocation", pulp.LpMaximize)
@@ -206,6 +218,11 @@ def run(con, params: dict) -> dict:
          "revenue": float(o["rooms"]) * int(o["nights"]) * float(o["rate"])}
         for i, o in enumerate(offers)]
 
+    # transient-rate fallbacks used in this run, visible instead of silent
+    warnings = [f"no stored transient rate for room type {t} in {s} season -- "
+                f"priced at the hotel average EUR {_fallback_rate:.2f}"
+                for t, s in sorted(_rate_fallback_used)]
+
     return {
         "model_id": "M3",
         "hotel": hotel,
@@ -215,4 +232,5 @@ def run(con, params: dict) -> dict:
         "accepted_ids": accepted,
         "bid_prices": bid_prices,
         "headline_kpi": round(float(Z_star), 0),
+        "warnings": warnings,
     }

@@ -144,4 +144,5 @@ def run(con, params: dict) -> dict:
                "walk_prob": round(mc_walk_prob, 4),
                "walk_mean": round(mc_walk_mean, 2)},
         "headline_kpi": float(B),
+        "warnings": [],   # the override and scan-bound flag are first-class fields above
     }

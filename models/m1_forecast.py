@@ -68,9 +68,12 @@ def run(con, params: dict) -> dict:
     method = params.get("method") or "auto"
     series = read_series(con, hotel)
 
+    warnings: list[str] = []
     # 'auto' = the method that won the last full backtest for this hotel
     if method == "auto":
-        method = best_method(con, hotel)
+        method, warning = best_method(con, hotel)
+        if warning:
+            warnings.append(warning)
     fc = METHODS[method](series, horizon)
     future = pd.date_range(series.index[-1] + pd.offsets.Day(1), periods=horizon)
 
@@ -84,21 +87,33 @@ def run(con, params: dict) -> dict:
             for d, v in zip(future, fc)],
         "total_rooms": float(round(fc.sum(), 0)),
         "headline_kpi": float(round(fc.sum(), 0)),
+        "warnings": warnings,
     }
 
 
-def best_method(con, hotel: str) -> str:
-    """Cached winner from the rolling backtest (falls back to Holt-Winters)."""
+def best_method(con, hotel: str) -> tuple[str, str | None]:
+    """Cached winner from the rolling backtest (falls back to Holt-Winters).
+
+    Returns (method, warning): the warning is set whenever the fallback was
+    used (no stored backtest for this hotel), so 'auto' never silently
+    degrades -- the run reports it in result.warnings."""
     try:
         import json as _json
         metrics = con.execute(
             "SELECT metrics FROM model_catalog WHERE model_id = 'M1'").fetchone()[0]
         if metrics:
             m = _json.loads(metrics)
-            return m.get(hotel, {}).get("winner", "holt_winters")
+            if hotel in m and "winner" in m[hotel]:
+                return m[hotel]["winner"], None
+            return "holt_winters", (
+                f"no stored backtest winner for {hotel} -- defaulted to "
+                f"Holt-Winters (run experiments/backtest_m1.py to store one)")
     except Exception:
         pass
-    return "holt_winters"
+    return "holt_winters", (
+        "no stored backtest winner for "
+        f"{hotel} -- defaulted to Holt-Winters "
+        "(run experiments/backtest_m1.py to store one)")
 
 
 def backtest(con, hotel: str, horizon: int = 28, n_cutoffs: int = 12,
