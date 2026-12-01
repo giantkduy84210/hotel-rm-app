@@ -576,17 +576,27 @@ def backtest(hotel: str):
 
 # ─── GET /api/runs ───────────────────────────────────────────
 @app.get("/api/runs")
-def list_runs(model_id: Optional[str] = None, limit: int = 20):
+def list_runs(model_id: Optional[str] = None, limit: int = 20,
+              include_tests: bool = False):
+    """Scenario runs, newest first. Test-suite artifacts (scenario_name in
+    test / contract / golden) are excluded by default -- the manager's
+    history screen shows decision runs, not the test log."""
     con = get_db()
     q = """
         SELECT r.run_id, r.model_id, r.scenario_name, r.run_at,
                r.params, r.result, r.headline_kpi
         FROM fact_scenario_run r"""
+    conds, args = [], []
     if model_id:
-        q += " WHERE r.model_id = ?"
-        rows = con.execute(q + " ORDER BY r.run_at DESC LIMIT ?", [model_id, limit]).fetchall()
-    else:
-        rows = con.execute(q + " ORDER BY r.run_at DESC LIMIT ?", [limit]).fetchall()
+        conds.append("r.model_id = ?")
+        args.append(model_id)
+    if not include_tests:
+        conds.append("(r.scenario_name IS NULL OR r.scenario_name NOT IN "
+                     "('test', 'contract', 'golden'))")
+    if conds:
+        q += " WHERE " + " AND ".join(conds)
+    rows = con.execute(q + " ORDER BY r.run_at DESC LIMIT ?",
+                       args + [limit]).fetchall()
     con.close()
     out = []
     for r in rows:
