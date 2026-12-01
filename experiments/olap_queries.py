@@ -1,7 +1,8 @@
-"""The 8 OLAP queries demonstrating the warehouse (report Section 4.1).
+"""The 9 OLAP queries demonstrating the warehouse (report Section 4.1).
 
 Each query exercises one classical OLAP operation -- roll-up, drill-down,
-slice, dice -- or one analytical pattern the models depend on (show-up rate,
+slice, dice, drill-across (joining the two fact tables on their conformed
+dimensions) -- or one analytical pattern the models depend on (show-up rate,
 group share, day-of-week, booking window).  Run:
 
     python experiments/olap_queries.py [--db warehouse/hotel_rm.duckdb]
@@ -88,6 +89,25 @@ QUERIES = {
         JOIN dim_hotel h USING (HotelKey) JOIN dim_market_segment s USING (MarketSegmentKey)
         WHERE h.HotelCode = 'H1'
         GROUP BY 1 ORDER BY 2 DESC LIMIT 5"""),
+    "Q9 DRILL-ACROSS": (
+        "Q9 DRILL-ACROSS: revenue (fact_room_night) vs rooms sold (fact_daily_occupancy),"
+        " aggregated to the shared hotel-and-date grain",
+        """
+        WITH rev AS (
+            SELECT HotelKey, DateKey, SUM(RevenueRealised) AS revenue
+            FROM fact_room_night WHERE IsCanceled = 0 GROUP BY 1, 2
+        ),
+        occ AS (
+            SELECT HotelKey, DateKey, SUM(RoomsSold) AS rooms_sold
+            FROM fact_daily_occupancy GROUP BY 1, 2
+        )
+        SELECT h.HotelCode, d.Season,
+               ROUND(SUM(r.revenue), 0) AS revenue,
+               SUM(o.rooms_sold) AS rooms_sold,
+               ROUND(SUM(r.revenue) / NULLIF(SUM(o.rooms_sold), 0), 2) AS adr
+        FROM rev r JOIN occ o USING (HotelKey, DateKey)
+        JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
+        GROUP BY 1, 2 ORDER BY 1, 2"""),
 }
 
 
