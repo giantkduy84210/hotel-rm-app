@@ -96,9 +96,13 @@ def hotels():
 
 # ─── GET /api/dashboard/{hotel} ──────────────────────────────
 @app.get("/api/dashboard/{hotel}")
-def dashboard(hotel: str):
+def dashboard(hotel: str, window: Optional[str] = None):
+    """KPIs over the canonical window (default) or a manager's period cut:
+    window='ytd' = the data's current year to date (Jan-Aug 2017),
+    window='month' = the data's last complete month (Aug 2017)."""
     con = get_db()
     require_hotel(con, hotel)
+    start = {"ytd": 20170101, "month": 20170801}.get(window or "", 0)
     kpis = con.execute("""
         SELECT SUM(f.RevenueRealised)::DOUBLE,
                SUM(CASE WHEN f.IsCanceled = 0 THEN f.ADR ELSE 0 END)
@@ -106,13 +110,15 @@ def dashboard(hotel: str):
                SUM(f.IsCanceled = 0)::DOUBLE,
                AVG(CASE WHEN f.IsCanceled = 1 THEN 1.0 ELSE 0.0 END)
         FROM fact_room_night f JOIN dim_hotel h USING (HotelKey)
-        WHERE h.HotelCode = ? AND f.DateKey <= ?""", [hotel, DATA_END]).fetchone()
+        WHERE h.HotelCode = ? AND f.DateKey <= ? AND f.DateKey >= ?""",
+        [hotel, DATA_END, start]).fetchone()
     cap = con.execute("SELECT CapacityEstimate FROM dim_hotel WHERE HotelCode = ?",
                       [hotel]).fetchone()[0]
     nights = con.execute("""
         SELECT COUNT(DISTINCT o.DateKey) FROM fact_daily_occupancy o
         JOIN dim_hotel h USING (HotelKey)
-        WHERE h.HotelCode = ? AND o.DateKey <= ?""", [hotel, DATA_END]).fetchone()[0]
+        WHERE h.HotelCode = ? AND o.DateKey <= ? AND o.DateKey >= ?""",
+        [hotel, DATA_END, start]).fetchone()[0]
 
     monthly = con.execute("""
         SELECT strftime(d.Date, '%Y-%m') AS month,
@@ -120,23 +126,23 @@ def dashboard(hotel: str):
                SUM(f.RevenueRealised) / NULLIF(SUM(f.IsCanceled = 0), 0) AS adr
         FROM fact_room_night f
         JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
-        WHERE h.HotelCode = ? AND d.DateKey <= ?
-        GROUP BY 1 ORDER BY 1""", [hotel, DATA_END]).fetch_df()
+        WHERE h.HotelCode = ? AND d.DateKey <= ? AND d.DateKey >= ?
+        GROUP BY 1 ORDER BY 1""", [hotel, DATA_END, start]).fetch_df()
 
     segments = con.execute("""
         SELECT s.MarketSegment AS segment, SUM(f.RevenueRealised) AS revenue
         FROM fact_room_night f
         JOIN dim_hotel h USING (HotelKey)
         JOIN dim_market_segment s USING (MarketSegmentKey)
-        WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND f.DateKey <= ?
-        GROUP BY 1 ORDER BY 2 DESC""", [hotel, DATA_END]).fetch_df()
+        WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND f.DateKey <= ? AND f.DateKey >= ?
+        GROUP BY 1 ORDER BY 2 DESC""", [hotel, DATA_END, start]).fetch_df()
 
     occupancy = con.execute("""
         SELECT d.Date, SUM(o.RoomsSold) AS rooms, ANY_VALUE(o.Capacity) AS capacity
         FROM fact_daily_occupancy o
         JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
-        WHERE h.HotelCode = ? AND d.DateKey <= ?
-        GROUP BY d.Date ORDER BY d.Date""", [hotel, DATA_END]).fetch_df()
+        WHERE h.HotelCode = ? AND d.DateKey <= ? AND d.DateKey >= ?
+        GROUP BY d.Date ORDER BY d.Date""", [hotel, DATA_END, start]).fetch_df()
 
     con.close()
     return {
