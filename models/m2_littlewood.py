@@ -97,16 +97,22 @@ def run(con, params: dict) -> dict:
     p_L = float(params["rate"])
 
     # the arrival night must have history behind it for M1's one-step forecast
-    first_night = con.execute("""
-        SELECT MIN(o.DateKey) FROM fact_daily_occupancy o
+    window = con.execute("""
+        SELECT MIN(o.DateKey), MAX(o.DateKey) FROM fact_daily_occupancy o
         JOIN dim_hotel h USING (HotelKey) WHERE h.HotelCode = ?""",
-        [hotel]).fetchone()[0]
+        [hotel]).fetchone()
+    first_night, last_night = window[0], window[1]
     arrival_key = int(pd.Timestamp(arrival).strftime("%Y%m%d"))
     if first_night is None or arrival_key <= int(first_night):
         raise ValueError(
             f"The arrival date must be after the first night in the data "
             f"({str(first_night)[:4]}-{str(first_night)[4:6]}-{str(first_night)[6:8]}); "
             f"pick a later date.")
+    if last_night is None or arrival_key > int(last_night):
+        raise ValueError(
+            f"The arrival date must be on or before the last night in the data "
+            f"({str(last_night)[:4]}-{str(last_night)[4:6]}-{str(last_night)[6:8]}); "
+            f"the forecast needs a date inside the data window.")
 
     defaults = transient_inputs(con, hotel, arrival)
     p_H = float(params.get("p_H") or defaults["p_H"])
