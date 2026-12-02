@@ -25,27 +25,28 @@ _SIGMA_CACHE: dict = {}   # hotel -> {"sigma": float, "source": "backtest" | "fa
 
 
 def transient_inputs(con, hotel: str, date: str) -> dict:
-    """Default p_H (transient rate) and per-night mu, sigma from M1.
+    """Default p_H (non-group rate) and per-night mu, sigma from M1.
 
     month is the month-of-year (1-12) of the arrival date; p_H is the mean
-    realised ADR of kept booking-nights whose STAY night falls in that same
-    month, pooled over the canonical window -- the old season benchmark with
-    Season replaced by Month (and therefore consistent with the
-    v_kpi_month_of_year ADR the interface shows for that month).
-    mu  = M1's forecast for the night (hotel-level) x transient booking share
-    sigma = the pooled std of M1's forecast errors (rolling backtest),
-            scaled by transient share, cached per hotel.
+    realised ADR of kept NON-GROUP booking-nights whose stay night falls in
+    that same month, pooled over the canonical window (the same definition
+    the interface shows for the month's non-group rate).
+    mu  = M1's forecast for the night (hotel-level) x non-group booking share
+    sigma = the pooled std of M1's forecast errors (rolling backtest), used
+            unscaled as a conservative hotel-level error -- it is NOT
+            multiplied by the non-group share.
     """
     month = int(pd.Timestamp(date).month)
     month_name = pd.Timestamp(date).strftime("%B")
     row = con.execute("""
         WITH nights AS (
-            SELECT AVG(f.ADR) AS p_h    -- p_H: kept booking-nights, stay month
+            SELECT AVG(f.ADR) AS p_h  -- kept NON-GROUP booking-nights, stay month
             FROM fact_room_night f
             JOIN dim_hotel h USING (HotelKey)
             JOIN dim_date d ON d.DateKey = f.DateKey
+            JOIN dim_market_segment s ON s.MarketSegmentKey = f.MarketSegmentKey
             WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND d.Month = ?
-              AND d.DateKey <= 20170831
+              AND d.DateKey <= 20170831 AND s.MarketSegment <> 'Groups'
         ), bookings AS (
             SELECT SUM(CASE WHEN s.MarketSegment <> 'Groups' THEN 1 ELSE 0 END)::DOUBLE
                      / COUNT(*) AS transient_share

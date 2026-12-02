@@ -16,12 +16,13 @@ python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # Window
 
 .venv/Scripts/python scripts/fetch_data.py   # public release -> data/raw/H1.csv, H2.csv
 .venv/Scripts/python etl.py                  # build warehouse + 6 gates + audit + views
-.venv/Scripts/python -m pytest tests/ -q     # 32 known-answer and warehouse-contract tests
+.venv/Scripts/python -m pytest tests/ -q     # 71 known-answer and warehouse-contract tests
 .venv/Scripts/python experiments/profile_raw.py      # outputs/profile_raw.md (data study)
 .venv/Scripts/python experiments/backtest_m1.py      # M1 backtest; winner stored in catalog
 .venv/Scripts/python experiments/replay_m4.py        # M4 replay evaluation
 .venv/Scripts/python experiments/scenarios.py        # S1-S4 demonstration scenarios
-.venv/Scripts/streamlit run app.py                   # the interactive application
+.venv/Scripts/python api.py                          # FastAPI service on :8000
+# Frontend: cd ../hotel-rm-web && npm run dev           # Next.js UI on :3000
 ```
 
 `scripts/fetch_data.py` downloads the combined public release once, validates its
@@ -42,9 +43,9 @@ nothing; `--force` re-downloads.
 | `mbms.py` | model directory (`model_catalog`), `run_model()` execution/command processor, run log (`fact_scenario_run`) |
 | `models/` | M1 Holt-Winters + baselines, M2 Littlewood, M3 allocation MILP, M4 overbooking, M5 pricing goal seeking |
 | `experiments/profile_raw.py` | executable data study → `outputs/profile_raw.md` / `.json` |
-| `experiments/olap_queries.py` | the 8 OLAP demonstration queries |
+| `experiments/olap_queries.py` | the 9 OLAP demonstration queries |
 | `tests/` | model known-answers, ETL rule tests, warehouse contract tests |
-| `app.py` | Streamlit interface: Dashboard, Analytics (OLAP + model inputs + data quality), Demand forecast, Rate & allocation, Run history |
+| `api.py` | FastAPI REST service wrapping the registry and warehouse queries (typed contract for the Next.js UI) |
 
 ## Warehouse contract (executed numbers)
 
@@ -83,4 +84,4 @@ published warehouse untouched.
 ## Data
 
 `H1.csv` / `H2.csv` from Antonio, Almeida & Nunes (2019), “Hotel booking demand datasets”,
-Data in Brief 26:104412 (doi:10.1016/j.dib.2018.11.126), CC BY 4.0.
+Data in Brief 22:41–49 (doi:10.1016/j.dib.2018.11.126), CC BY 4.0.

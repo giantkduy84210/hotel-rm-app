@@ -9,6 +9,7 @@ every computation delegates to the same modules the Streamlit app uses.
 import calendar
 import json
 import sys
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Optional
@@ -16,7 +17,7 @@ from typing import Optional
 import duckdb
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -26,6 +27,17 @@ sys.path.insert(0, str(ROOT))
 import mbms
 import models.m1_forecast as m1
 import models.m4_overbooking as m4
+
+
+# DuckDB allows one read-write connection at a time; a model run while the
+# dashboard is fetching would otherwise 500. Serialise every request that
+# touches the database (queries are milliseconds; a model run is sub-second).
+_DB_LOCK = threading.Lock()
+
+
+def db_guard():
+    with _DB_LOCK:
+        yield
 
 
 @asynccontextmanager
@@ -40,7 +52,12 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Hotel RM DSS API", version="1.0", lifespan=lifespan)
+app = FastAPI(
+    title="Hotel RM DSS API",
+    version="1.0",
+    lifespan=lifespan,
+    dependencies=[Depends(db_guard)],
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
@@ -533,6 +550,15 @@ def monthly_summary(hotel: str):
         SELECT MonthNo, Occupancy, ADR, RevPAR
         FROM v_kpi_month_of_year
         WHERE HotelCode = ? ORDER BY MonthNo""", [hotel]).fetchall()
+    non_group = dict(con.execute("""
+        SELECT d.Month, ROUND(AVG(f.ADR), 2)
+        FROM fact_room_night f
+        JOIN dim_hotel h USING (HotelKey)
+        JOIN dim_date d USING (DateKey)
+        JOIN dim_market_segment s USING (MarketSegmentKey)
+        WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND d.DateKey <= 20170831
+          AND s.MarketSegment <> 'Groups'
+        GROUP BY 1""", [hotel]).fetchall())
     con.close()
     by_month = {int(r[0]): r for r in rows}
     out = []
@@ -544,6 +570,7 @@ def monthly_summary(hotel: str):
             "avg_occ_pct": round(100.0 * r[1], 1) if r else None,
             "avg_adr": round(r[2], 2) if r else None,
             "revpar": round(r[3], 2) if r else None,
+            "non_group_adr": non_group.get(month),
         })
     return {"rows": out}
 

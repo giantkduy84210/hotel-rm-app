@@ -83,7 +83,7 @@ CATALOG = [
             "hotel": {"type": "str", "values": ["H1", "H2"], "required": True},
             "arrival_date": {"type": "date", "required": True},
             "nights": {"type": "int", "min": 1, "max": 30, "required": True},
-            "rooms": {"type": "int", "min": 1, "max": 200, "required": True},
+            "rooms": {"type": "int", "min": 1, "max": 226, "required": True},
             "rate": {"type": "float", "min": 1, "max": 1000, "required": True},
             "mu": {"type": "float", "min": 0, "default": None},
             "sigma": {"type": "float", "min": 0.01, "default": None},

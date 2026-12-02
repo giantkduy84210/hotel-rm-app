@@ -59,10 +59,10 @@ def test_golden_m2_h1_canonical_request(con):
         "rooms": 25, "rate": 100.0}, scenario_name="golden")
     assert res["month"] == 8 and res["month_name"] == "August"
     assert res["accept"] is False
-    assert res["delta_revenue"] == pytest.approx(-1_016.0, abs=1.0)
-    assert res["breakeven_rate"] == pytest.approx(113.55, abs=0.01)
+    assert res["delta_revenue"] == pytest.approx(-1_017.0, abs=1.0)
+    assert res["breakeven_rate"] == pytest.approx(113.56, abs=0.01)
     assert res["y_star"] == pytest.approx(180.1, abs=0.1)
-    assert res["p_H"] == pytest.approx(177.22, abs=0.01)
+    assert res["p_H"] == pytest.approx(177.23, abs=0.01)
     assert res["warnings"] == []          # sigma came from the stored backtest
 
 

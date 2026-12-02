@@ -1,11 +1,12 @@
 # Warehouse data dictionary — Hotel RM DSS
 
 This document is the contract between the data-management subsystem and everything that
-reads it (the Streamlit interface, the five models, the experiments, the tests). It describes
-the published DuckDB file `warehouse/hotel_rm.duckdb`, built by `python etl.py`.
+reads it (the Next.js interface over the FastAPI service, the five models, the experiments,
+the tests). It describes the published DuckDB file `warehouse/hotel_rm.duckdb`, built by
+`python etl.py`.
 
 The source is Antonio, Almeida & Nunes (2019), *Hotel booking demand datasets*, Data in Brief
-26:104412 (CC BY 4.0): 119,390 bookings from two Portuguese hotels, July 2015 – August 2017.
+22:41–49 (CC BY 4.0): 119,390 bookings from two Portuguese hotels, July 2015 – August 2017.
 `scripts/fetch_data.py` rebuilds the two source files (`H1.csv`, `H2.csv`) from the public
 release and validates their fingerprint.
 
@@ -22,9 +23,9 @@ dim_customer_type ────────┤   fact_daily_occupancy (grain: hot
 dim_deposit_type ─────────┤             │
 dim_channel ──────────────┘             │
                                         ▼
-                 v_booking · v_daily_hotel · v_kpi_monthly · v_kpi_season
+                 v_booking · v_daily_hotel · v_kpi_monthly · v_kpi_month_of_year
                                         │
-                     Streamlit UI · M1–M5 · experiments · tests
+                     Next.js UI + FastAPI · M1–M5 · experiments · tests
 ```
 
 Kimball four-step design (report §3.2):
@@ -66,8 +67,7 @@ RevPAR    = Σ realised revenue / Σ rooms available  =  ADR × Occupancy
 | `DayOfWeek` | INTEGER | 0 = Monday … 6 = Sunday |
 | `WeekOfYear` | BIGINT | ISO week |
 | `IsWeekend` | BIGINT | 1 for Saturday/Sunday |
-| `Season` | VARCHAR | documented convention: Jun–Aug `High`, Mar–May & Sep–Oct `Shoulder`, Nov–Feb `Low` |
-| `IsHoliday`, `HolidayName` | BIGINT, VARCHAR | Portugal **national** holidays 2015–2017; municipal holidays excluded (the two hotels are in different municipalities) |
+| `IsHoliday`, `HolidayName` | BIGINT, VARCHAR | Portugal **national** holidays 2015–2017 from our hardcoded calendar; municipal holidays excluded (the two hotels are in different municipalities) |
 | `InModelWindow` | BIGINT | 1 if `DateKey ≤ 20170831` — the arrival window of the source; later stay-nights are censored |
 
 Note on holidays: Corpus Christi, 5 October, 1 November and 1 December were suspended in
@@ -173,7 +173,7 @@ customer, deposit, room type, `Nights`, `ADR`, `RevenueBooked`, `RevenueRealised
 `BookingDate`, `CancelDate`. This is the view M4 uses for cut-off show-up rates and the
 interface uses for booking-level analyses.
 
-### `v_daily_hotel` — 1,612 rows, hotel × night
+### `v_daily_hotel` — 1,586 rows, hotel × night
 `RoomsSold`, `Capacity`, `Revenue`, `Occupancy`, `ADR`, `RevPAR`. The ratio-of-sums identity
 `RevPAR = ADR × Occupancy` holds to floating precision (tested).
 
@@ -181,8 +181,10 @@ interface uses for booking-level analyses.
 `RoomNights`, `RoomNightsAvailable`, `Revenue`, `ADR`, `Occupancy`, `RevPAR`. Used by the
 dashboard.
 
-### `v_kpi_season` — hotel × season
-The baseline inputs of M4 (ADR) and M5 (occupancy, ADR, RevPAR).
+### `v_kpi_month_of_year` — hotel × month of year (1–12)
+`RoomNights`, `RoomNightsAvailable`, `Revenue`, `ADR`, `Occupancy`, `RevPAR`, pooled over
+the years in the canonical window. These are the baseline inputs of M4 (ADR, show-up rate)
+and M5 (occupancy, ADR, RevPAR).
 
 ---
 
@@ -237,7 +239,10 @@ then moved over the published file. A failing gate leaves the previous warehouse
 * The source has no price variation across time for the same product: elasticity cannot be
   estimated from it (M5 treats it as an assumption).
 * `ReservationStatusDate` is the date of the last status change; for cancellations it is the
-  recorded cancellation date, for kept stays it is the check-out date.
+  recorded cancellation date, for kept stays it is the check-out date. It is **not** a T−1
+  snapshot: the source records the final status. Model input features are restricted to
+  information available at or before the decision cut-off (T−1), reconstructing the
+  on-the-books state where needed.
 * Stay nights after 2017-08-31 are kept in the facts but flagged `InModelWindow = 0` and
   excluded from model inputs.
 * Municipal holidays are not modelled; only Portugal national holidays.
@@ -250,7 +255,7 @@ then moved over the published file. A failing gate leaves the previous warehouse
 python scripts/fetch_data.py     # data/raw/H1.csv, H2.csv + SOURCE.json
 python etl.py                    # warehouse + audit + views + schema dump
 python experiments/profile_raw.py  # outputs/profile_raw.md
-python -m pytest tests/ -q       # 32 known-answer and contract tests
+python -m pytest tests/ -q       # 71 known-answer and contract tests
 ```
 
 The ETL preserves `model_catalog` and `fact_scenario_run` across rebuilds: a data refresh does

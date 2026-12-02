@@ -29,6 +29,7 @@ def _per_type_capacity(con, hotel: str) -> dict:
         JOIN dim_hotel h USING (HotelKey)
         JOIN dim_room_type r USING (RoomTypeKey)
         WHERE h.HotelCode = ? AND o.DateKey > 20150930
+          AND o.DateKey <= 20170831
         GROUP BY 1""", [hotel]).fetchall()
     return dict(rows)
 
@@ -44,6 +45,7 @@ def _transient_rates(con, hotel: str) -> dict:
         JOIN dim_date d USING (DateKey)
         JOIN dim_market_segment s USING (MarketSegmentKey)
         WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND s.MarketSegment <> 'Groups'
+          AND d.DateKey <= 20170831
         GROUP BY 1, 2""", [hotel]).fetchall()
     return {(k, int(m)): float(v) for k, m, v in rows}
 
@@ -58,6 +60,7 @@ def _transient_shares(con, hotel: str) -> dict:
         JOIN dim_room_type r ON r.RoomTypeKey = f.ReservedRoomTypeKey
         JOIN dim_market_segment s USING (MarketSegmentKey)
         WHERE h.HotelCode = ? AND f.IsCanceled = 0
+          AND f.DateKey <= 20170831
         GROUP BY 1""", [hotel]).fetchall()
     return {k: float(v) for k, v in rows}
 
@@ -208,14 +211,20 @@ def run(con, params: dict) -> dict:
     bid_prices = []
     for d in dates:
         ds = d.strftime("%Y-%m-%d")
+        # The opportunity cost of a room-night is the sum of the capacity
+        # duals it consumes: the hotel-level night capacity and the room-type
+        # capacity (Talluri & van Ryzin's bid price).
+        c_h = prob2.constraints.get(f"capH_{d.strftime('%Y%m%d')}")
+        pi_hotel = c_h.pi if c_h is not None and c_h.pi is not None else 0.0
         for t in types:
             # PuLP's constraints are a name -> constraint dict; older releases
             # also offered get_constraint_by_name(), newer ones do not
             c = prob2.constraints.get(f"capT_{d.strftime('%Y%m%d')}_{t}")
-            pi = c.pi if c is not None and c.pi is not None else 0.0
-            if pi and pi > 1e-6:
+            pi_type = c.pi if c is not None and c.pi is not None else 0.0
+            pi = float(pi_type) + float(pi_hotel)
+            if pi > 1e-6:
                 bid_prices.append({"date": ds, "room_type": t,
-                                   "bid_price": round(float(pi), 2)})
+                                   "bid_price": round(pi, 2)})
 
     offer_results = [
         {"offer": o, "accepted": i in accepted,
