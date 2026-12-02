@@ -64,9 +64,22 @@ def transient_inputs(con, hotel: str, date: str) -> dict:
         raise ValueError(f"no kept bookings arriving in month {month} at {hotel}")
 
     series = m1.read_series(con, hotel)
-    cutoff = pd_cutoff = series.index[series.index < np.datetime64(date)][-1]
-    horizon = 1
-    mu = float(m1.forecast_hw(series[:pd_cutoff], horizon)[0]) * transient_share
+    arrival_ts = np.datetime64(date)
+    last_obs = series.index[-1]
+    if arrival_ts > last_obs:
+        # Future arrival: the model is a forecast, so step M1 forward to the
+        # requested night instead of forcing the date back into the data.
+        horizon = int((arrival_ts - last_obs) / np.timedelta64(1, "D"))
+        if horizon > 120:
+            raise ValueError(
+                "The arrival date is more than 120 nights after the last "
+                f"recorded night ({str(last_obs)[:10]}), outside M1's forecast "
+                "horizon.")
+        baseline = float(m1.forecast_hw(series, horizon)[-1])
+    else:
+        cutoff = series.index[series.index < arrival_ts][-1]
+        baseline = float(m1.forecast_hw(series[:cutoff], 1)[0])
+    mu = baseline * transient_share
 
     # cached: reuse sigma from the stored backtest (model_catalog.metrics)
     # instead of re-running a full backtest on every M2 call.
@@ -108,23 +121,29 @@ def run(con, params: dict) -> dict:
     G = int(params["rooms"])
     p_L = float(params["rate"])
 
-    # the arrival night must have history behind it for M1's one-step forecast
+    # Inside the data window M1 runs from the night before arrival; a future
+    # arrival is forecast from the last recorded night, up to M1's 120-night
+    # horizon.
     window = con.execute("""
         SELECT MIN(o.DateKey), MAX(o.DateKey) FROM fact_daily_occupancy o
         JOIN dim_hotel h USING (HotelKey) WHERE h.HotelCode = ?""",
         [hotel]).fetchone()
-    first_night, last_night = window[0], window[1]
+    first_night = window[0]
+    last_night = m1.DATA_END
     arrival_key = int(pd.Timestamp(arrival).strftime("%Y%m%d"))
     if first_night is None or arrival_key <= int(first_night):
         raise ValueError(
             f"The arrival date must be after the first night in the data "
             f"({str(first_night)[:4]}-{str(first_night)[4:6]}-{str(first_night)[6:8]}); "
             f"pick a later date.")
-    if last_night is None or arrival_key > int(last_night):
+    if last_night is None:
+        raise ValueError("No occupancy history is available for this hotel.")
+    days_ahead = (pd.Timestamp(arrival) - pd.Timestamp(str(last_night))).days
+    if days_ahead > 120:
         raise ValueError(
-            f"The arrival date must be on or before the last night in the data "
-            f"({str(last_night)[:4]}-{str(last_night)[4:6]}-{str(last_night)[6:8]}); "
-            f"the forecast needs a date inside the data window.")
+            f"The arrival date is more than 120 nights after the last recorded "
+            f"night ({str(last_night)[:4]}-{str(last_night)[4:6]}-{str(last_night)[6:8]}), "
+            f"outside M1's forecast horizon.")
 
     defaults = transient_inputs(con, hotel, arrival)
     p_H = float(params.get("p_H") or defaults["p_H"])

@@ -631,8 +631,9 @@ def m2_defaults(hotel: str, date: str):
 
     Delegates to M2's own transient_inputs(), so the values the form shows
     are exactly the defaults the model would compute (p_H from the kept
-    non-group ADR of the stay month, mu from M1's one-night forecast scaled
-    by the non-group share, sigma from the stored M1 backtest)."""
+    non-group ADR of the stay month, mu from M1's forecast -- one step inside
+    the data, h steps ahead for a future date -- scaled by the non-group
+    share, sigma from the stored M1 backtest)."""
     con = get_db()
     require_hotel(con, hotel)
     try:
@@ -641,6 +642,9 @@ def m2_defaults(hotel: str, date: str):
         raise HTTPException(422, str(e))
     finally:
         con.close()
+    max_arrival = (
+        pd.Timestamp(str(m1.DATA_END)) + pd.Timedelta(days=120)
+    ).strftime("%Y-%m-%d")
     return {
         "hotel": hotel,
         "arrival_date": date,
@@ -651,6 +655,7 @@ def m2_defaults(hotel: str, date: str):
         "transient_share": round(d["transient_share"], 3),
         "month": d["month"],
         "month_name": d["month_name"],
+        "max_arrival_date": max_arrival,
     }
 
 
