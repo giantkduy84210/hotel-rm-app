@@ -208,10 +208,18 @@ def olap_cube():
 
 
 @app.get("/api/olap/{hotel}/rollup")
-def olap_rollup(hotel: str, level: str = "month", measure: str = "revenue"):
+def olap_rollup(
+    hotel: str,
+    level: str = "month",
+    measure: str = "revenue",
+    segments: Optional[str] = None,
+    room_types: Optional[str] = None,
+):
     """Roll-up: the booking-night fact aggregated along the time hierarchy
-    (day → month → quarter → year) for one of the three measures.  The day
-    level exposes the fact's own grain; the coarser levels aggregate it."""
+    (day → month → quarter → year) for one of the three measures, optionally
+    filtered by market segment and room type. `segments`/`room_types` are
+    comma-separated lists; omitted = all, present-but-empty = none. The
+    response carries the available values so the UI can build the chips."""
     period_expr = {
         "day": "strftime(d.Date, '%Y-%m-%d')",
         "month": "strftime(d.Date, '%Y-%m')",
@@ -227,18 +235,58 @@ def olap_rollup(hotel: str, level: str = "month", measure: str = "revenue"):
         raise HTTPException(400, "level must be day|month|quarter|year")
     if measure not in measure_expr:
         raise HTTPException(400, "measure must be revenue|nights|adr")
+
+    def csv_list(value: Optional[str]) -> Optional[list[str]]:
+        return None if value is None else [v for v in value.split(",") if v]
+
+    seg_list = csv_list(segments)
+    type_list = csv_list(room_types)
+
     con = get_db()
     require_hotel(con, hotel)
-    rows = con.execute(f"""
+    where = ["h.HotelCode = ?", "d.DateKey <= ?"]
+    params: list = [hotel, DATA_END]
+    empty = False
+    for values, column in ((seg_list, "s.MarketSegment"),
+                           (type_list, "r.ReservedRoomType")):
+        if values is None:
+            continue
+        if not values:
+            empty = True
+            break
+        where.append(f"{column} IN ({','.join('?' * len(values))})")
+        params.extend(values)
+
+    rows = [] if empty else con.execute(f"""
         SELECT {period_expr[level]} AS period, {measure_expr[measure]} AS value
         FROM fact_room_night f
         JOIN dim_hotel h USING (HotelKey)
         JOIN dim_date d USING (DateKey)
-        WHERE h.HotelCode = ? AND d.DateKey <= ?
-        GROUP BY 1 ORDER BY 1""", [hotel, DATA_END]).fetchall()
+        JOIN dim_market_segment s USING (MarketSegmentKey)
+        JOIN dim_room_type r ON r.RoomTypeKey = f.ReservedRoomTypeKey
+        WHERE {' AND '.join(where)}
+        GROUP BY 1 ORDER BY 1""", params).fetchall()
+
+    available_segments = [r[0] for r in con.execute("""
+        SELECT DISTINCT s.MarketSegment
+        FROM fact_room_night f
+        JOIN dim_hotel h USING (HotelKey)
+        JOIN dim_market_segment s USING (MarketSegmentKey)
+        JOIN dim_date d USING (DateKey)
+        WHERE h.HotelCode = ? AND d.DateKey <= ? ORDER BY 1""", [hotel, DATA_END]).fetchall()]
+    available_room_types = [r[0] for r in con.execute("""
+        SELECT DISTINCT r.ReservedRoomType
+        FROM fact_room_night f
+        JOIN dim_hotel h USING (HotelKey)
+        JOIN dim_room_type r ON r.RoomTypeKey = f.ReservedRoomTypeKey
+        JOIN dim_date d USING (DateKey)
+        WHERE h.HotelCode = ? AND d.DateKey <= ? ORDER BY 1""", [hotel, DATA_END]).fetchall()]
     con.close()
     return {
         "hotel": hotel, "level": level, "measure": measure,
+        "segments": seg_list, "room_types": type_list,
+        "available_segments": available_segments,
+        "available_room_types": available_room_types,
         "rows": [{"period": r[0], "value": r[1]} for r in rows],
     }
 
