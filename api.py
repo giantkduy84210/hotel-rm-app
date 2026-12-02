@@ -485,6 +485,34 @@ def group_vs_transient(hotel: str):
     return {"rows": out}
 
 
+# ─── GET /api/dashboard/{hotel}/rooms-by-segment ────────────
+@app.get("/api/dashboard/{hotel}/rooms-by-segment")
+def rooms_by_segment(hotel: str):
+    """Room-nights booked by market segment (cancellations included).
+
+    The fact grain is one room-night, so a 3-night stay contributes 3 —
+    this is room-nights, not reservations. Kept room-nights are returned
+    alongside so the chart can show how much of each segment's book later
+    cancelled.
+    """
+    con = get_db()
+    require_hotel(con, hotel)
+    rows = con.execute("""
+        SELECT s.MarketSegment,
+               COUNT(*) AS booked,
+               SUM(CASE WHEN f.IsCanceled = 0 THEN 1 ELSE 0 END) AS kept
+        FROM fact_room_night f
+        JOIN dim_hotel h USING (HotelKey)
+        JOIN dim_market_segment s USING (MarketSegmentKey)
+        JOIN dim_date d USING (DateKey)
+        WHERE h.HotelCode = ? AND d.DateKey <= ?
+        GROUP BY 1 ORDER BY 2 DESC""", [hotel, DATA_END]).fetchall()
+    con.close()
+    return {"rows": [
+        {"segment": r[0], "rooms_booked": int(r[1]), "rooms_kept": int(r[2])}
+        for r in rows]}
+
+
 # ─── GET /api/dashboard/{hotel}/lead-times ───────────────────
 @app.get("/api/dashboard/{hotel}/lead-times")
 def lead_times(hotel: str):
