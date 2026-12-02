@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT))
 
 import mbms
 import models.m1_forecast as m1
+import models.m2_littlewood as m2
 import models.m4_overbooking as m4
 
 
@@ -621,6 +622,36 @@ def monthly_summary(hotel: str):
             "non_group_adr": non_group.get(month),
         })
     return {"rows": out}
+
+
+# ─── GET /api/m2/defaults/{hotel} ────────────────────────────
+@app.get("/api/m2/defaults/{hotel}")
+def m2_defaults(hotel: str, date: str):
+    """The demand inputs M2 will use for an arrival date, before a run.
+
+    Delegates to M2's own transient_inputs(), so the values the form shows
+    are exactly the defaults the model would compute (p_H from the kept
+    non-group ADR of the stay month, mu from M1's one-night forecast scaled
+    by the non-group share, sigma from the stored M1 backtest)."""
+    con = get_db()
+    require_hotel(con, hotel)
+    try:
+        d = m2.transient_inputs(con, hotel, date)
+    except (ValueError, IndexError) as e:
+        raise HTTPException(422, str(e))
+    finally:
+        con.close()
+    return {
+        "hotel": hotel,
+        "arrival_date": date,
+        "p_H": round(d["p_H"], 2),
+        "mu": round(d["mu"], 1),
+        "sigma": round(d["sigma"], 1),
+        "sigma_source": d["sigma_source"],
+        "transient_share": round(d["transient_share"], 3),
+        "month": d["month"],
+        "month_name": d["month_name"],
+    }
 
 
 # ─── POST /api/run/{model_id} ────────────────────────────────
