@@ -84,9 +84,9 @@ def run(con, params: dict) -> dict:
             "The end date must be on or after the start date of the window.")
     if not offers:
         raise ValueError("Add at least one offer before optimising the week.")
-    # every offer must arrive inside the allocation window: an offer landing
-    # outside it consumes no window capacity and would silently get a free
-    # accept/reject verdict, so it is rejected with a plain message instead
+    # every offer must fit inside the allocation window: an offer whose stay
+    # extends past the window end would be paid for in full while occupying
+    # capacity outside the modelled dates, inflating its value.
     for i, o in enumerate(offers):
         arrival = pd.Timestamp(o["arrival"])
         if not (start <= arrival <= end):
@@ -95,6 +95,12 @@ def run(con, params: dict) -> dict:
                 f"outside the window {start.strftime('%Y-%m-%d')} to "
                 f"{end.strftime('%Y-%m-%d')}. Move its arrival into the window "
                 f"(or widen the window) and run again.")
+        checkout = arrival + pd.Timedelta(days=int(o["nights"]) - 1)
+        if checkout > end:
+            raise ValueError(
+                f"Offer {i + 1} checks out on {checkout.strftime('%Y-%m-%d')}, "
+                f"after the window ends on {end.strftime('%Y-%m-%d')}. Its "
+                f"rooms would occupy capacity outside the modelled dates.")
 
     dates = pd.date_range(start, end, freq="D")
     K = _per_type_capacity(con, hotel)
@@ -120,7 +126,7 @@ def run(con, params: dict) -> dict:
         _month_rates.setdefault(m, []).append(v)
     _overall_rate = float(np.mean(list(rates.values()))) if rates else 80.0
     _rate_fallback_used: set = set()   # (room_type, month) pairs priced by the fallback
-    types = sorted(K)
+    types = sorted(t for t, v in K.items() if v and float(v) > 0)
 
     def rate_for(t: str, d: pd.Timestamp) -> float:
         month = int(d.month)

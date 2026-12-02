@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT))
 import mbms
 import models.m1_forecast as m1
 import models.m2_littlewood as m2
+import models.m3_allocation as m3
 import models.m4_overbooking as m4
 
 
@@ -656,6 +657,72 @@ def m2_defaults(hotel: str, date: str):
         "month": d["month"],
         "month_name": d["month_name"],
         "max_arrival_date": max_arrival,
+    }
+
+
+# ─── GET /api/m3/context/{hotel} ─────────────────────────────
+@app.get("/api/m3/context/{hotel}")
+def m3_context(hotel: str, start: str, end: str):
+    """The warehouse inputs M3 will use for a window, before a run.
+
+    Returns hotel capacity, per-type observed capacity and rate card, and
+    M1's demand forecast per night, so the allocation screen can show the
+    model's inputs instead of hiding them until the result."""
+    con = get_db()
+    require_hotel(con, hotel)
+    try:
+        start_ts, end_ts = pd.Timestamp(start), pd.Timestamp(end)
+        if start_ts > end_ts:
+            raise ValueError("The window end must be on or after its start.")
+        dates = pd.date_range(start_ts, end_ts, freq="D")
+        K = m3._per_type_capacity(con, hotel)
+        C = con.execute(
+            "SELECT CapacityEstimate FROM dim_hotel WHERE HotelCode = ?",
+            [hotel]).fetchone()[0]
+        rates = m3._transient_rates(con, hotel)
+        shares = m3._transient_shares(con, hotel)
+        D_hat = m3._forecast_per_night(con, hotel, dates)
+    except (ValueError, IndexError, KeyError) as e:
+        raise HTTPException(422, str(e))
+    finally:
+        con.close()
+
+    months = sorted({int(d.month) for d in dates})
+    month_rates: dict = {}
+    for (_, m), v in rates.items():
+        month_rates.setdefault(m, []).append(v)
+    overall_rate = float(np.mean(list(rates.values()))) if rates else None
+    room_types = []
+    for t in sorted(K):
+        k = float(K[t])
+        if k <= 0:
+            continue
+        type_rates = []
+        for m in months:
+            r = rates.get((t, m))
+            if r is None:
+                vals = month_rates.get(m)
+                r = float(np.mean(vals)) if vals else overall_rate
+            type_rates.append({
+                "month": m,
+                "rate": round(r, 2) if r is not None else None,
+            })
+        room_types.append({
+            "type": t,
+            "capacity": int(k),
+            "share": round(shares.get(t, 0.0), 3),
+            "rates": type_rates,
+        })
+    return {
+        "hotel": hotel,
+        "start_date": start,
+        "end_date": end,
+        "capacity": C,
+        "room_types": room_types,
+        "nights": [
+            {"date": d.strftime("%Y-%m-%d"), "demand_bound": round(D_hat[d.strftime("%Y-%m-%d")], 1)}
+            for d in dates
+        ],
     }
 
 
