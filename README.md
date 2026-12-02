@@ -74,7 +74,7 @@ published warehouse untouched.
 - **Capacity is estimated** — the source has no inventory attribute. See the limitations
   section of the data dictionary.
 - **Views, not duplicated SQL**: `v_booking`, `v_daily_hotel`, `v_kpi_monthly`,
-  `v_kpi_season` are the single definition used by the UI, the models and the experiments.
+  `v_kpi_month_of_year` are the single definition used by the UI, the models and the experiments.
 - **Model window**: `dim_date.InModelWindow` flags the arrival window (≤ 2017-08-31); later
   stay-nights stay in the facts but are excluded from model inputs.
 - **Run history survives data refreshes**: `etl.py` preserves `model_catalog` and

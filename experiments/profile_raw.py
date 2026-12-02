@@ -107,18 +107,18 @@ def profile_columns(raw: pd.DataFrame) -> list:
 
 
 def profile_showup(bookings: pd.DataFrame, cutoffs=(1, 7, 14, 30)) -> pd.DataFrame:
-    """p(h) = kept / on-the-books at cut-off h, by hotel and season."""
+    """p(h) = kept / on-the-books at cut-off h, by hotel and month-of-year."""
     rows = []
     for h in cutoffs:
         cutoff_date = bookings["ArrivalDate"] - pd.offsets.Day(h)
         on = bookings[(bookings["LeadTime"] >= h) &
                       ((bookings["IsCanceled"] == 0) |
                        (bookings["ReservationStatusDate"] > cutoff_date))]
-        for (hotel, season), g in on.groupby(["HotelCode", "Season"]):
-            rows.append({"cutoff_days": h, "hotel": hotel, "season": season,
+        for (hotel, month), g in on.groupby(["HotelCode", "Month"]):
+            rows.append({"cutoff_days": h, "hotel": hotel, "month": int(month),
                          "on_books": len(g), "kept": int((g["IsCanceled"] == 0).sum()),
                          "showup_rate": round(float((g["IsCanceled"] == 0).mean()), 4)})
-    return pd.DataFrame(rows).sort_values(["cutoff_days", "hotel", "season"])
+    return pd.DataFrame(rows).sort_values(["cutoff_days", "hotel", "month"])
 
 
 def main() -> int:
@@ -158,7 +158,7 @@ def main() -> int:
                       "ADR", "Adults", "Children", "Babies", "MarketSegment",
                       "CustomerType", "DepositType", "DistributionChannel",
                       "ReservedRoomType"]].copy()
-    bookings["Season"] = bookings["ArrivalDate"].dt.month.map(etl.SEASON_BY_MONTH)
+    bookings["Month"] = bookings["ArrivalDate"].dt.month
     bookings["SegmentGroup"] = bookings["MarketSegment"].map(etl.SEGMENT_GROUP).fillna("Other")
 
     # ---- business profile (kept stays) -----------------------------------

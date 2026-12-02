@@ -2,11 +2,11 @@
 Experiment 3 -- the four demonstration scenarios (report Section 5.2).
 
 S1  cancellation-rate increase (what-if, overbooking): p drops 5pp in the
-    peak season -> new B*, new walk risks.
+    peak month (August) -> new B*, new walk risks.
 S2  group request (what-if, allocation): 10 rooms x 3 nights at 70% of the
-    transient rate, run for BOTH hotels in peak and off-peak -- the same offer
-    can be accepted at one property and rejected at the other.
-S3  RevPAR target (goal seeking, pricing): +20% RevPAR in the low season ->
+    transient rate, run for BOTH hotels in August and January -- the same
+    offer can be accepted at one property and rejected at the other.
+S3  RevPAR target (goal seeking, pricing): +20% RevPAR in January ->
     required ADR + tornado sensitivity.
 S4  weekly allocation with competing groups (what-if, LP): five offers compete
     for one August week; then one rejected offer's rate is raised to its
@@ -35,13 +35,13 @@ def main():
     out = {}
 
     # ------------------------------------------------------------------ S1
-    print("=== S1: cancellation rate +5pp (peak season, both hotels) ===")
+    print("=== S1: cancellation rate +5pp (August, both hotels) ===")
     out["S1"] = {}
     for hotel in ("H1", "H2"):
-        base = run_model(con, "M4", {"hotel": hotel, "season": "High", "cutoff": 7},
+        base = run_model(con, "M4", {"hotel": hotel, "month": 8, "cutoff": 7},
                          scenario_name=f"S1-base-{hotel}")
         p_new = round(base["showup_probability"] - 0.05, 4)
-        shock = run_model(con, "M4", {"hotel": hotel, "season": "High", "cutoff": 7,
+        shock = run_model(con, "M4", {"hotel": hotel, "month": 8, "cutoff": 7,
                                        "showup_override": p_new},
                           scenario_name=f"S1-shock-{hotel}")
         out["S1"][hotel] = {"base": base, "shock": shock}
@@ -54,7 +54,7 @@ def main():
     print("=== S2: group request, 3 nights at 70% of transient rate (10 and 25 rooms) ===")
     out["S2"] = {}
     for hotel in ("H1", "H2"):
-        for label, date in (("High", "2017-08-11"), ("Low", "2017-01-13")):
+        for label, date in (("August", "2017-08-11"), ("January", "2017-01-13")):
             for G in (10, 25):
                 ph = run_model(con, "M2", {"hotel": hotel, "arrival_date": date,
                                            "nights": 3, "rooms": G, "rate": 1.0},
@@ -71,10 +71,10 @@ def main():
                       f"(Delta {res['delta_revenue']:,.0f}, breakeven {res['breakeven_rate']})")
 
     # ------------------------------------------------------------------ S3
-    print("=== S3: +20% RevPAR target, low season (goal seeking) ===")
+    print("=== S3: +20% RevPAR target, January (goal seeking) ===")
     out["S3"] = {}
     for hotel in ("H1", "H2"):
-        res = run_model(con, "M5", {"hotel": hotel, "season": "Low",
+        res = run_model(con, "M5", {"hotel": hotel, "month": 1,
                                     "elasticity": -0.8, "target_uplift": 0.20},
                         scenario_name=f"S3-{hotel}")
         out["S3"][hotel] = res

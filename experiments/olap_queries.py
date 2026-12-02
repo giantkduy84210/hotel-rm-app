@@ -46,15 +46,15 @@ QUERIES = {
         WHERE s.MarketSegment = 'Groups'
         GROUP BY 1"""),
     "Q4 DICE": (
-        "Q4 DICE: H2 x High season x 2017",
+        "Q4 DICE: H2 x August x 2017",
         """
         SELECT COUNT(DISTINCT f.BookingId) AS bookings, SUM(f.RevenueRealised) AS rev
         FROM fact_room_night f JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
-        WHERE h.HotelCode = 'H2' AND d.Season = 'High' AND d.Year = 2017"""),
+        WHERE h.HotelCode = 'H2' AND d.Month = 8 AND d.Year = 2017"""),
     "Q5 SHOW-UP RATE": (
-        "Q5 SHOW-UP RATE: by hotel and season at cut-off h=7 (M4's basis)",
+        "Q5 SHOW-UP RATE: by hotel and month-of-year at cut-off h=7 (M4's basis)",
         """
-        SELECT h.HotelCode, ad.Season,
+        SELECT h.HotelCode, ad.Month,
                SUM(CASE WHEN b.IsCanceled = 0 THEN 1 ELSE 0 END)::DOUBLE / COUNT(*) AS showup_rate,
                COUNT(*) AS on_books
         FROM v_booking b
@@ -64,9 +64,9 @@ QUERIES = {
           AND (b.IsCanceled = 0 OR date_diff('day', b.CancelDate, ad.Date) < 7)
         GROUP BY 1, 2 ORDER BY 1, 2"""),
     "Q6 GROUP SHARE": (
-        "Q6 GROUP SHARE: group vs transient revenue by hotel and season",
+        "Q6 GROUP SHARE: group vs transient revenue by hotel and month-of-year",
         """
-        SELECT h.HotelCode, d.Season,
+        SELECT h.HotelCode, d.Month,
                SUM(CASE WHEN s.IsGroup = 1 THEN f.RevenueRealised ELSE 0 END)
                  / SUM(f.RevenueRealised) AS group_share
         FROM fact_room_night f JOIN dim_hotel h USING (HotelKey)
@@ -101,7 +101,7 @@ QUERIES = {
             SELECT HotelKey, DateKey, SUM(RoomsSold) AS rooms_sold
             FROM fact_daily_occupancy GROUP BY 1, 2
         )
-        SELECT h.HotelCode, d.Season,
+        SELECT h.HotelCode, d.Month,
                ROUND(SUM(r.revenue), 0) AS revenue,
                SUM(o.rooms_sold) AS rooms_sold,
                ROUND(SUM(r.revenue) / NULLIF(SUM(o.rooms_sold), 0), 2) AS adr

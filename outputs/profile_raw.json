@@ -1,6 +1,6 @@
 {
   "source": {
-    "data_dir": "D:\\Study\\HCMUT\\Semester\\HK261\\DW & DSS\\hotel-rm-app\\data\\raw",
+    "data_dir": "/Users/giantkd/WINDOWS/BKU/HK261/DataWarehouse/hotel-rm-app/data/raw",
     "raw_rows": 119390,
     "clean_rows": 118553,
     "booking_nights": 408381,
@@ -77,7 +77,7 @@
     },
     {
       "column": "ArrivalDateMonth",
-      "dtype": "object",
+      "dtype": "str",
       "missing": 0,
       "missing_pct": 0.0,
       "unique": 12,
@@ -162,15 +162,15 @@
     },
     {
       "column": "Meal",
-      "dtype": "object",
+      "dtype": "str",
       "missing": 0,
       "missing_pct": 0.0,
       "unique": 5,
-      "top_values": "BB (92,310); HB (14,463); SC (10,650)"
+      "top_values": "BB        (92,310); HB        (14,463); SC        (10,650)"
     },
     {
       "column": "Country",
-      "dtype": "object",
+      "dtype": "str",
       "missing": 488,
       "missing_pct": 0.41,
       "unique": 177,
@@ -178,7 +178,7 @@
     },
     {
       "column": "MarketSegment",
-      "dtype": "object",
+      "dtype": "str",
       "missing": 0,
       "missing_pct": 0.0,
       "unique": 8,
@@ -186,7 +186,7 @@
     },
     {
       "column": "DistributionChannel",
-      "dtype": "object",
+      "dtype": "str",
       "missing": 0,
       "missing_pct": 0.0,
       "unique": 5,
@@ -227,19 +227,19 @@
     },
     {
       "column": "ReservedRoomType",
-      "dtype": "object",
+      "dtype": "str",
       "missing": 0,
       "missing_pct": 0.0,
       "unique": 10,
-      "top_values": "A (85,994); D (19,201); E (6,535)"
+      "top_values": "A                (85,994); D                (19,201); E                (6,535)"
     },
     {
       "column": "AssignedRoomType",
-      "dtype": "object",
+      "dtype": "str",
       "missing": 0,
       "missing_pct": 0.0,
       "unique": 12,
-      "top_values": "A (74,053); D (25,322); E (7,806)"
+      "top_values": "A                (74,053); D                (25,322); E                (7,806)"
     },
     {
       "column": "BookingChanges",
@@ -254,27 +254,27 @@
     },
     {
       "column": "DepositType",
-      "dtype": "object",
+      "dtype": "str",
       "missing": 0,
       "missing_pct": 0.0,
       "unique": 3,
-      "top_values": "No Deposit (104,641); Non Refund (14,587); Refundable (162)"
+      "top_values": "No Deposit      (104,641); Non Refund      (14,587); Refundable      (162)"
     },
     {
       "column": "Agent",
-      "dtype": "object",
-      "missing": 16340,
-      "missing_pct": 13.69,
-      "unique": 333,
-      "top_values": "9 (31,961); 240 (13,922); 1 (7,191)"
+      "dtype": "str",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 334,
+      "top_values": "          9 (31,961);        NULL (16,340);         240 (13,922)"
     },
     {
       "column": "Company",
-      "dtype": "object",
-      "missing": 112593,
-      "missing_pct": 94.31,
-      "unique": 352,
-      "top_values": "40 (927); 223 (784); 67 (267)"
+      "dtype": "str",
+      "missing": 0,
+      "missing_pct": 0.0,
+      "unique": 353,
+      "top_values": "       NULL (112,593);          40 (927);         223 (784)"
     },
     {
       "column": "DaysInWaitingList",
@@ -289,7 +289,7 @@
     },
     {
       "column": "CustomerType",
-      "dtype": "object",
+      "dtype": "str",
       "missing": 0,
       "missing_pct": 0.0,
       "unique": 4,
@@ -330,7 +330,7 @@
     },
     {
       "column": "ReservationStatus",
-      "dtype": "object",
+      "dtype": "str",
       "missing": 0,
       "missing_pct": 0.0,
       "unique": 3,
@@ -338,7 +338,7 @@
     },
     {
       "column": "ReservationStatusDate",
-      "dtype": "object",
+      "dtype": "str",
       "missing": 0,
       "missing_pct": 0.0,
       "unique": 926,
@@ -346,7 +346,7 @@
     },
     {
       "column": "HotelCode",
-      "dtype": "object",
+      "dtype": "str",
       "missing": 0,
       "missing_pct": 0.0,
       "unique": 2,
@@ -1341,194 +1341,770 @@
     {
       "cutoff_days": 1,
       "hotel": "H1",
-      "season": "High",
-      "on_books": 7972,
-      "kept": 7857,
-      "showup_rate": 0.9856
+      "month": 1,
+      "on_books": 1408,
+      "kept": 1376,
+      "showup_rate": 0.9773
     },
     {
       "cutoff_days": 1,
       "hotel": "H1",
-      "season": "Low",
-      "on_books": 6706,
-      "kept": 6552,
-      "showup_rate": 0.977
+      "month": 2,
+      "on_books": 1890,
+      "kept": 1834,
+      "showup_rate": 0.9704
     },
     {
       "cutoff_days": 1,
       "hotel": "H1",
-      "season": "Shoulder",
-      "on_books": 11355,
-      "kept": 11173,
-      "showup_rate": 0.984
+      "month": 3,
+      "on_books": 2291,
+      "kept": 2242,
+      "showup_rate": 0.9786
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H1",
+      "month": 4,
+      "on_books": 2351,
+      "kept": 2311,
+      "showup_rate": 0.983
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H1",
+      "month": 5,
+      "on_books": 2378,
+      "kept": 2337,
+      "showup_rate": 0.9828
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H1",
+      "month": 6,
+      "on_books": 1939,
+      "kept": 1907,
+      "showup_rate": 0.9835
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H1",
+      "month": 7,
+      "on_books": 2939,
+      "kept": 2900,
+      "showup_rate": 0.9867
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H1",
+      "month": 8,
+      "on_books": 3094,
+      "kept": 3050,
+      "showup_rate": 0.9858
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H1",
+      "month": 9,
+      "on_books": 2017,
+      "kept": 1998,
+      "showup_rate": 0.9906
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H1",
+      "month": 10,
+      "on_books": 2318,
+      "kept": 2285,
+      "showup_rate": 0.9858
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H1",
+      "month": 11,
+      "on_books": 1668,
+      "kept": 1634,
+      "showup_rate": 0.9796
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H1",
+      "month": 12,
+      "on_books": 1740,
+      "kept": 1708,
+      "showup_rate": 0.9816
     },
     {
       "cutoff_days": 1,
       "hotel": "H2",
-      "season": "High",
-      "on_books": 13972,
-      "kept": 13679,
-      "showup_rate": 0.979
+      "month": 1,
+      "on_books": 2047,
+      "kept": 1968,
+      "showup_rate": 0.9614
     },
     {
       "cutoff_days": 1,
       "hotel": "H2",
-      "season": "Low",
-      "on_books": 9937,
-      "kept": 9508,
-      "showup_rate": 0.9568
+      "month": 2,
+      "on_books": 3010,
+      "kept": 2806,
+      "showup_rate": 0.9322
     },
     {
       "cutoff_days": 1,
       "hotel": "H2",
-      "season": "Shoulder",
-      "on_books": 20486,
-      "kept": 20024,
-      "showup_rate": 0.9774
+      "month": 3,
+      "on_books": 3895,
+      "kept": 3776,
+      "showup_rate": 0.9694
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H2",
+      "month": 4,
+      "on_books": 3927,
+      "kept": 3851,
+      "showup_rate": 0.9806
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H2",
+      "month": 5,
+      "on_books": 4452,
+      "kept": 4329,
+      "showup_rate": 0.9724
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H2",
+      "month": 6,
+      "on_books": 4217,
+      "kept": 4139,
+      "showup_rate": 0.9815
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H2",
+      "month": 7,
+      "on_books": 4713,
+      "kept": 4601,
+      "showup_rate": 0.9762
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H2",
+      "month": 8,
+      "on_books": 5042,
+      "kept": 4939,
+      "showup_rate": 0.9796
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H2",
+      "month": 9,
+      "on_books": 4082,
+      "kept": 4013,
+      "showup_rate": 0.9831
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H2",
+      "month": 10,
+      "on_books": 4130,
+      "kept": 4055,
+      "showup_rate": 0.9818
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H2",
+      "month": 11,
+      "on_books": 2617,
+      "kept": 2526,
+      "showup_rate": 0.9652
+    },
+    {
+      "cutoff_days": 1,
+      "hotel": "H2",
+      "month": 12,
+      "on_books": 2263,
+      "kept": 2208,
+      "showup_rate": 0.9757
     },
     {
       "cutoff_days": 7,
       "hotel": "H1",
-      "season": "High",
-      "on_books": 7251,
-      "kept": 7018,
-      "showup_rate": 0.9679
+      "month": 1,
+      "on_books": 770,
+      "kept": 731,
+      "showup_rate": 0.9494
     },
     {
       "cutoff_days": 7,
       "hotel": "H1",
-      "season": "Low",
-      "on_books": 4784,
-      "kept": 4491,
-      "showup_rate": 0.9388
+      "month": 2,
+      "on_books": 1320,
+      "kept": 1233,
+      "showup_rate": 0.9341
     },
     {
       "cutoff_days": 7,
       "hotel": "H1",
-      "season": "Shoulder",
-      "on_books": 9795,
-      "kept": 9401,
-      "showup_rate": 0.9598
+      "month": 3,
+      "on_books": 1796,
+      "kept": 1716,
+      "showup_rate": 0.9555
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H1",
+      "month": 4,
+      "on_books": 2008,
+      "kept": 1924,
+      "showup_rate": 0.9582
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H1",
+      "month": 5,
+      "on_books": 2081,
+      "kept": 1995,
+      "showup_rate": 0.9587
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H1",
+      "month": 6,
+      "on_books": 1747,
+      "kept": 1690,
+      "showup_rate": 0.9674
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H1",
+      "month": 7,
+      "on_books": 2688,
+      "kept": 2611,
+      "showup_rate": 0.9714
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H1",
+      "month": 8,
+      "on_books": 2816,
+      "kept": 2717,
+      "showup_rate": 0.9648
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H1",
+      "month": 9,
+      "on_books": 1888,
+      "kept": 1833,
+      "showup_rate": 0.9709
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H1",
+      "month": 10,
+      "on_books": 2022,
+      "kept": 1933,
+      "showup_rate": 0.956
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H1",
+      "month": 11,
+      "on_books": 1264,
+      "kept": 1209,
+      "showup_rate": 0.9565
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H1",
+      "month": 12,
+      "on_books": 1430,
+      "kept": 1318,
+      "showup_rate": 0.9217
     },
     {
       "cutoff_days": 7,
       "hotel": "H2",
-      "season": "High",
-      "on_books": 13075,
-      "kept": 12212,
-      "showup_rate": 0.934
+      "month": 1,
+      "on_books": 1566,
+      "kept": 1414,
+      "showup_rate": 0.9029
     },
     {
       "cutoff_days": 7,
       "hotel": "H2",
-      "season": "Low",
-      "on_books": 8302,
-      "kept": 7512,
-      "showup_rate": 0.9048
+      "month": 2,
+      "on_books": 2467,
+      "kept": 2179,
+      "showup_rate": 0.8833
     },
     {
       "cutoff_days": 7,
       "hotel": "H2",
-      "season": "Shoulder",
-      "on_books": 18956,
-      "kept": 17531,
-      "showup_rate": 0.9248
+      "month": 3,
+      "on_books": 3501,
+      "kept": 3198,
+      "showup_rate": 0.9135
     },
     {
-      "cutoff_days": 14,
-      "hotel": "H1",
-      "season": "High",
-      "on_books": 6981,
-      "kept": 6546,
-      "showup_rate": 0.9377
+      "cutoff_days": 7,
+      "hotel": "H2",
+      "month": 4,
+      "on_books": 3673,
+      "kept": 3450,
+      "showup_rate": 0.9393
     },
     {
-      "cutoff_days": 14,
-      "hotel": "H1",
-      "season": "Low",
-      "on_books": 4185,
-      "kept": 3707,
-      "showup_rate": 0.8858
+      "cutoff_days": 7,
+      "hotel": "H2",
+      "month": 5,
+      "on_books": 4128,
+      "kept": 3825,
+      "showup_rate": 0.9266
     },
     {
-      "cutoff_days": 14,
-      "hotel": "H1",
-      "season": "Shoulder",
-      "on_books": 8973,
-      "kept": 8368,
+      "cutoff_days": 7,
+      "hotel": "H2",
+      "month": 6,
+      "on_books": 4005,
+      "kept": 3710,
+      "showup_rate": 0.9263
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H2",
+      "month": 7,
+      "on_books": 4598,
+      "kept": 4288,
       "showup_rate": 0.9326
     },
     {
-      "cutoff_days": 14,
+      "cutoff_days": 7,
       "hotel": "H2",
-      "season": "High",
-      "on_books": 12787,
-      "kept": 11399,
-      "showup_rate": 0.8915
+      "month": 8,
+      "on_books": 4472,
+      "kept": 4214,
+      "showup_rate": 0.9423
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H2",
+      "month": 9,
+      "on_books": 3726,
+      "kept": 3464,
+      "showup_rate": 0.9297
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H2",
+      "month": 10,
+      "on_books": 3928,
+      "kept": 3594,
+      "showup_rate": 0.915
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H2",
+      "month": 11,
+      "on_books": 2355,
+      "kept": 2154,
+      "showup_rate": 0.9146
+    },
+    {
+      "cutoff_days": 7,
+      "hotel": "H2",
+      "month": 12,
+      "on_books": 1914,
+      "kept": 1765,
+      "showup_rate": 0.9222
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H1",
+      "month": 1,
+      "on_books": 642,
+      "kept": 580,
+      "showup_rate": 0.9034
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H1",
+      "month": 2,
+      "on_books": 1120,
+      "kept": 961,
+      "showup_rate": 0.858
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H1",
+      "month": 3,
+      "on_books": 1561,
+      "kept": 1426,
+      "showup_rate": 0.9135
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H1",
+      "month": 4,
+      "on_books": 1854,
+      "kept": 1728,
+      "showup_rate": 0.932
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H1",
+      "month": 5,
+      "on_books": 1932,
+      "kept": 1821,
+      "showup_rate": 0.9425
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H1",
+      "month": 6,
+      "on_books": 1670,
+      "kept": 1567,
+      "showup_rate": 0.9383
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H1",
+      "month": 7,
+      "on_books": 2581,
+      "kept": 2442,
+      "showup_rate": 0.9461
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H1",
+      "month": 8,
+      "on_books": 2730,
+      "kept": 2537,
+      "showup_rate": 0.9293
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H1",
+      "month": 9,
+      "on_books": 1817,
+      "kept": 1716,
+      "showup_rate": 0.9444
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H1",
+      "month": 10,
+      "on_books": 1809,
+      "kept": 1677,
+      "showup_rate": 0.927
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H1",
+      "month": 11,
+      "on_books": 1132,
+      "kept": 1040,
+      "showup_rate": 0.9187
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H1",
+      "month": 12,
+      "on_books": 1291,
+      "kept": 1126,
+      "showup_rate": 0.8722
     },
     {
       "cutoff_days": 14,
       "hotel": "H2",
-      "season": "Low",
-      "on_books": 7367,
-      "kept": 6360,
-      "showup_rate": 0.8633
+      "month": 1,
+      "on_books": 1322,
+      "kept": 1155,
+      "showup_rate": 0.8737
     },
     {
       "cutoff_days": 14,
       "hotel": "H2",
-      "season": "Shoulder",
-      "on_books": 18079,
-      "kept": 15938,
-      "showup_rate": 0.8816
+      "month": 2,
+      "on_books": 2095,
+      "kept": 1788,
+      "showup_rate": 0.8535
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H2",
+      "month": 3,
+      "on_books": 3298,
+      "kept": 2903,
+      "showup_rate": 0.8802
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H2",
+      "month": 4,
+      "on_books": 3590,
+      "kept": 3193,
+      "showup_rate": 0.8894
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H2",
+      "month": 5,
+      "on_books": 3919,
+      "kept": 3453,
+      "showup_rate": 0.8811
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H2",
+      "month": 6,
+      "on_books": 3915,
+      "kept": 3485,
+      "showup_rate": 0.8902
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H2",
+      "month": 7,
+      "on_books": 4576,
+      "kept": 4042,
+      "showup_rate": 0.8833
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H2",
+      "month": 8,
+      "on_books": 4296,
+      "kept": 3872,
+      "showup_rate": 0.9013
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H2",
+      "month": 9,
+      "on_books": 3524,
+      "kept": 3167,
+      "showup_rate": 0.8987
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H2",
+      "month": 10,
+      "on_books": 3748,
+      "kept": 3222,
+      "showup_rate": 0.8597
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H2",
+      "month": 11,
+      "on_books": 2209,
+      "kept": 1910,
+      "showup_rate": 0.8646
+    },
+    {
+      "cutoff_days": 14,
+      "hotel": "H2",
+      "month": 12,
+      "on_books": 1741,
+      "kept": 1507,
+      "showup_rate": 0.8656
     },
     {
       "cutoff_days": 30,
       "hotel": "H1",
-      "season": "High",
-      "on_books": 6495,
-      "kept": 5813,
-      "showup_rate": 0.895
+      "month": 1,
+      "on_books": 461,
+      "kept": 393,
+      "showup_rate": 0.8525
     },
     {
       "cutoff_days": 30,
       "hotel": "H1",
-      "season": "Low",
-      "on_books": 3203,
-      "kept": 2536,
-      "showup_rate": 0.7918
+      "month": 2,
+      "on_books": 813,
+      "kept": 579,
+      "showup_rate": 0.7122
     },
     {
       "cutoff_days": 30,
       "hotel": "H1",
-      "season": "Shoulder",
-      "on_books": 8119,
-      "kept": 7271,
-      "showup_rate": 0.8956
+      "month": 3,
+      "on_books": 1295,
+      "kept": 1123,
+      "showup_rate": 0.8672
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H1",
+      "month": 4,
+      "on_books": 1652,
+      "kept": 1478,
+      "showup_rate": 0.8947
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H1",
+      "month": 5,
+      "on_books": 1838,
+      "kept": 1653,
+      "showup_rate": 0.8993
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H1",
+      "month": 6,
+      "on_books": 1561,
+      "kept": 1426,
+      "showup_rate": 0.9135
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H1",
+      "month": 7,
+      "on_books": 2404,
+      "kept": 2165,
+      "showup_rate": 0.9006
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H1",
+      "month": 8,
+      "on_books": 2530,
+      "kept": 2222,
+      "showup_rate": 0.8783
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H1",
+      "month": 9,
+      "on_books": 1733,
+      "kept": 1595,
+      "showup_rate": 0.9204
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H1",
+      "month": 10,
+      "on_books": 1601,
+      "kept": 1422,
+      "showup_rate": 0.8882
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H1",
+      "month": 11,
+      "on_books": 878,
+      "kept": 715,
+      "showup_rate": 0.8144
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H1",
+      "month": 12,
+      "on_books": 1051,
+      "kept": 849,
+      "showup_rate": 0.8078
     },
     {
       "cutoff_days": 30,
       "hotel": "H2",
-      "season": "High",
-      "on_books": 12255,
-      "kept": 10207,
-      "showup_rate": 0.8329
+      "month": 1,
+      "on_books": 1006,
+      "kept": 796,
+      "showup_rate": 0.7913
     },
     {
       "cutoff_days": 30,
       "hotel": "H2",
-      "season": "Low",
-      "on_books": 6013,
-      "kept": 4626,
-      "showup_rate": 0.7693
+      "month": 2,
+      "on_books": 1507,
+      "kept": 1171,
+      "showup_rate": 0.777
     },
     {
       "cutoff_days": 30,
       "hotel": "H2",
-      "season": "Shoulder",
-      "on_books": 16289,
-      "kept": 13401,
-      "showup_rate": 0.8227
+      "month": 3,
+      "on_books": 2860,
+      "kept": 2416,
+      "showup_rate": 0.8448
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H2",
+      "month": 4,
+      "on_books": 3408,
+      "kept": 2874,
+      "showup_rate": 0.8433
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H2",
+      "month": 5,
+      "on_books": 3574,
+      "kept": 2993,
+      "showup_rate": 0.8374
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H2",
+      "month": 6,
+      "on_books": 3573,
+      "kept": 3038,
+      "showup_rate": 0.8503
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H2",
+      "month": 7,
+      "on_books": 4536,
+      "kept": 3643,
+      "showup_rate": 0.8031
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H2",
+      "month": 8,
+      "on_books": 4146,
+      "kept": 3526,
+      "showup_rate": 0.8505
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H2",
+      "month": 9,
+      "on_books": 3072,
+      "kept": 2491,
+      "showup_rate": 0.8109
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H2",
+      "month": 10,
+      "on_books": 3375,
+      "kept": 2627,
+      "showup_rate": 0.7784
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H2",
+      "month": 11,
+      "on_books": 1944,
+      "kept": 1544,
+      "showup_rate": 0.7942
+    },
+    {
+      "cutoff_days": 30,
+      "hotel": "H2",
+      "month": 12,
+      "on_books": 1556,
+      "kept": 1115,
+      "showup_rate": 0.7166
     }
   ],
   "capacity": {
@@ -1646,7 +2222,7 @@
       {
         "HotelCode": "H1",
         "ADR": -6.38,
-        "ReservedRoomType": "A",
+        "ReservedRoomType": "A               ",
         "MarketSegment": "Groups",
         "Adults": 2,
         "Children": 0.0
@@ -1656,7 +2232,7 @@
       {
         "HotelCode": "H2",
         "ADR": 5400.0,
-        "ReservedRoomType": "A",
+        "ReservedRoomType": "A               ",
         "MarketSegment": "Offline TA/TO",
         "Adults": 2,
         "Children": 0.0
@@ -1732,8 +2308,8 @@
     "AssignedRoomType": 0,
     "BookingChanges": 0,
     "DepositType": 0,
-    "Agent": 16340,
-    "Company": 112593,
+    "Agent": 0,
+    "Company": 0,
     "DaysInWaitingList": 0,
     "CustomerType": 0,
     "ADR": 0,

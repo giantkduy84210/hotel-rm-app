@@ -12,6 +12,8 @@ interface can explain the target in plain language and keep the last result.
 The tornado varies each parameter by +/- 20% and reports the resulting required ADR.
 """
 
+import calendar
+
 import numpy as np
 from scipy import optimize
 
@@ -30,14 +32,15 @@ class TargetNotReachable(ValueError):
         self.message = message
 
 
-def season_baselines(con, hotel: str, season: str) -> dict:
-    """occ_0, ADR_0, RevPAR_0 for one hotel and season, from the shared
-    v_kpi_season view (ratio-of-sums, so the three numbers are consistent)."""
+def month_baselines(con, hotel: str, month: int) -> dict:
+    """occ_0, ADR_0, RevPAR_0 for one hotel and month-of-year (1-12), from
+    the shared v_kpi_month_of_year view (ratio-of-sums, so the three numbers
+    are consistent)."""
     row = con.execute(
-        "SELECT Occupancy, ADR, RevPAR FROM v_kpi_season "
-        "WHERE HotelCode = ? AND Season = ?", [hotel, season]).fetchone()
+        "SELECT Occupancy, ADR, RevPAR FROM v_kpi_month_of_year "
+        "WHERE HotelCode = ? AND MonthNo = ?", [hotel, int(month)]).fetchone()
     if row is None:
-        raise ValueError(f"no season baseline for {hotel} {season}")
+        raise ValueError(f"no month-of-year baseline for {hotel} month {month}")
     return {"occ_0": float(row[0]), "ADR_0": float(row[1]), "RevPAR_0": float(row[2])}
 
 
@@ -102,11 +105,11 @@ def sensitivity_levels(occ0: float, adr0: float, e: float, target: float,
 
 def run(con, params: dict) -> dict:
     hotel = params["hotel"]
-    season = params["season"]
+    month = int(params["month"])
     e = float(params.get("elasticity") or -0.8)
     uplift = float(params.get("target_uplift") or 0.20)
 
-    base = season_baselines(con, hotel, season)
+    base = month_baselines(con, hotel, month)
     occ0, adr0 = base["occ_0"], base["ADR_0"]
     target = base["RevPAR_0"] * (1 + uplift)
 
@@ -118,7 +121,8 @@ def run(con, params: dict) -> dict:
         return {
             "model_id": "M5",
             "hotel": hotel,
-            "season": season,
+            "month": month,
+            "month_name": calendar.month_name[month],
             "elasticity": e,
             "baseline": {k: round(v, 4) for k, v in base.items()},
             "target_revpar": round(target, 2),
@@ -157,7 +161,8 @@ def run(con, params: dict) -> dict:
     return {
         "model_id": "M5",
         "hotel": hotel,
-        "season": season,
+        "month": month,
+        "month_name": calendar.month_name[month],
         "elasticity": e,
         "baseline": {k: round(v, 4) for k, v in base.items()},
         "target_revpar": round(target, 2),

@@ -47,6 +47,8 @@ def test_row_counts(con):
     # 793 nights per hotel (Jul 2015 - Aug 2017), not the full 806-night
     # stay span -- the same window every report KPI is computed on
     assert one(con, "SELECT COUNT(*) FROM v_daily_hotel") == 1_586
+    # 12 month-of-year rows per hotel, pooled over the window's years
+    assert one(con, "SELECT COUNT(*) FROM v_kpi_month_of_year") == 24
 
 
 def test_fact_grain_is_unique_and_keys_are_present(con):
@@ -128,9 +130,17 @@ def test_kpi_identities(con):
     daily = one(con, "SELECT SUM(Revenue) FROM v_daily_hotel")
     monthly = one(con, "SELECT SUM(Revenue) FROM v_kpi_monthly")
     assert monthly == pytest.approx(daily, rel=1e-9)
-    # and the season view too
-    season = one(con, "SELECT SUM(Revenue) FROM v_kpi_season")
-    assert season == pytest.approx(daily, rel=1e-9)
+    # and the month-of-year view (12 rows per hotel, pooled over years) too
+    moy = one(con, "SELECT SUM(Revenue) FROM v_kpi_month_of_year")
+    assert moy == pytest.approx(daily, rel=1e-9)
+    assert one(con, "SELECT COUNT(*) FROM v_kpi_month_of_year") == 24
+    assert one(con, """
+        SELECT COUNT(*) FROM (
+          SELECT HotelCode, COUNT(*) AS n FROM v_kpi_month_of_year
+          GROUP BY 1 HAVING n <> 12)""") == 0
+    assert one(con, """
+        SELECT COUNT(*) FROM v_kpi_month_of_year
+        WHERE MonthNo < 1 OR MonthNo > 12""") == 0
 
 
 def test_booking_view_matches_facts(con):
@@ -165,10 +175,14 @@ def test_date_dimension_is_dense_and_flagged(con):
     assert one(con, "SELECT IsHoliday FROM dim_date WHERE DateKey = 20151005") == 0
     assert one(con, "SELECT IsHoliday FROM dim_date WHERE DateKey = 20161005") == 1
     assert one(con, "SELECT HolidayName FROM dim_date WHERE DateKey = 20160815") == "Assumption Day"
-    # quarter and season are derived consistently
+    # quarter and month-of-year are derived consistently; the Season column
+    # is gone from the schema (the demand period is Month 1-12)
+    cols = {r[0] for r in con.execute("DESCRIBE dim_date").fetchall()}
+    assert "Season" not in cols
     assert one(con, "SELECT Quarter FROM dim_date WHERE DateKey = 20160815") == 3
-    assert one(con, "SELECT Season FROM dim_date WHERE DateKey = 20160815") == "High"
-    assert one(con, "SELECT Season FROM dim_date WHERE DateKey = 20160115") == "Low"
+    assert one(con, "SELECT Month FROM dim_date WHERE DateKey = 20160815") == 8
+    assert one(con, "SELECT Month FROM dim_date WHERE DateKey = 20160115") == 1
+    assert one(con, "SELECT MonthName FROM dim_date WHERE DateKey = 20160815") == "August"
 
 
 # ----------------------------------------------------------------------

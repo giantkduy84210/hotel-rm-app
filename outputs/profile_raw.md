@@ -22,8 +22,6 @@ The duplicate count is not an error: two bookings may share every attribute (sam
 |---|---|---|
 | Children | 4 | 0 |
 | Country | 488 | 0.41 |
-| Agent | 16,340 | 13.69 |
-| Company | 112,593 | 94.31 |
 
 `Children` has four missing values (filled with 0). `Agent` and `Company` are mostly empty by design -- a direct booking has no intermediary; the source paper treats the blanks as 'not applicable', not as missing data. `Country` has 488 blanks, which do not enter the current dimensions.
 
@@ -35,7 +33,7 @@ Full column profile:
 | IsCanceled | int64 | 0 | 2 | 0 | 0 | 0.37 | 1 |  |
 | LeadTime | int64 | 0 | 479 | 0 | 69 | 104.01 | 737 |  |
 | ArrivalDateYear | int64 | 0 | 3 | 2015 | 2016 | 2,016.16 | 2017 |  |
-| ArrivalDateMonth | object | 0 | 12 |  |  |  |  | August (13,877); July (12,661); May (11,791) |
+| ArrivalDateMonth | str | 0 | 12 |  |  |  |  | August (13,877); July (12,661); May (11,791) |
 | ArrivalDateWeekNumber | int64 | 0 | 53 | 1 | 28 | 27.17 | 53 |  |
 | ArrivalDateDayOfMonth | int64 | 0 | 31 | 1 | 16 | 15.80 | 31 |  |
 | StaysInWeekendNights | int64 | 0 | 17 | 0 | 1 | 0.93 | 19 |  |
@@ -43,27 +41,27 @@ Full column profile:
 | Adults | int64 | 0 | 14 | 0 | 2 | 1.86 | 55 |  |
 | Children | float64 | 4 | 5 | 0 | 0 | 0.10 | 10 |  |
 | Babies | int64 | 0 | 5 | 0 | 0 | 0.01 | 10 |  |
-| Meal | object | 0 | 5 |  |  |  |  | BB (92,310); HB (14,463); SC (10,650) |
-| Country | object | 488 | 177 |  |  |  |  | PRT (48,590); GBR (12,129); FRA (10,415) |
-| MarketSegment | object | 0 | 8 |  |  |  |  | Online TA (56,477); Offline TA/TO (24,219); Groups (19,811) |
-| DistributionChannel | object | 0 | 5 |  |  |  |  | TA/TO (97,870); Direct (14,645); Corporate (6,677) |
+| Meal | str | 0 | 5 |  |  |  |  | BB        (92,310); HB        (14,463); SC        (10,650) |
+| Country | str | 488 | 177 |  |  |  |  | PRT (48,590); GBR (12,129); FRA (10,415) |
+| MarketSegment | str | 0 | 8 |  |  |  |  | Online TA (56,477); Offline TA/TO (24,219); Groups (19,811) |
+| DistributionChannel | str | 0 | 5 |  |  |  |  | TA/TO (97,870); Direct (14,645); Corporate (6,677) |
 | IsRepeatedGuest | int64 | 0 | 2 | 0 | 0 | 0.03 | 1 |  |
 | PreviousCancellations | int64 | 0 | 15 | 0 | 0 | 0.09 | 26 |  |
 | PreviousBookingsNotCanceled | int64 | 0 | 73 | 0 | 0 | 0.14 | 72 |  |
-| ReservedRoomType | object | 0 | 10 |  |  |  |  | A (85,994); D (19,201); E (6,535) |
-| AssignedRoomType | object | 0 | 12 |  |  |  |  | A (74,053); D (25,322); E (7,806) |
+| ReservedRoomType | str | 0 | 10 |  |  |  |  | A                (85,994); D                (19,201); E                (6,535) |
+| AssignedRoomType | str | 0 | 12 |  |  |  |  | A                (74,053); D                (25,322); E                (7,806) |
 | BookingChanges | int64 | 0 | 21 | 0 | 0 | 0.22 | 21 |  |
-| DepositType | object | 0 | 3 |  |  |  |  | No Deposit (104,641); Non Refund (14,587); Refundable (162) |
-| Agent | object | 16,340 | 333 |  |  |  |  | 9 (31,961); 240 (13,922); 1 (7,191) |
-| Company | object | 112,593 | 352 |  |  |  |  | 40 (927); 223 (784); 67 (267) |
+| DepositType | str | 0 | 3 |  |  |  |  | No Deposit      (104,641); Non Refund      (14,587); Refundable      (162) |
+| Agent | str | 0 | 334 |  |  |  |  |           9 (31,961);        NULL (16,340);         240 (13,922) |
+| Company | str | 0 | 353 |  |  |  |  |        NULL (112,593);          40 (927);         223 (784) |
 | DaysInWaitingList | int64 | 0 | 128 | 0 | 0 | 2.32 | 391 |  |
-| CustomerType | object | 0 | 4 |  |  |  |  | Transient (89,613); Transient-Party (25,124); Contract (4,076) |
+| CustomerType | str | 0 | 4 |  |  |  |  | Transient (89,613); Transient-Party (25,124); Contract (4,076) |
 | ADR | float64 | 0 | 8879 | -6.38 | 94.58 | 101.83 | 5400 |  |
 | RequiredCarParkingSpaces | int64 | 0 | 5 | 0 | 0 | 0.06 | 8 |  |
 | TotalOfSpecialRequests | int64 | 0 | 6 | 0 | 0 | 0.57 | 5 |  |
-| ReservationStatus | object | 0 | 3 |  |  |  |  | Check-Out (75,166); Canceled (43,017); No-Show (1,207) |
-| ReservationStatusDate | object | 0 | 926 |  |  |  |  | 2015-10-21 (1,461); 2015-07-06 (805); 2016-11-25 (790) |
-| HotelCode | object | 0 | 2 |  |  |  |  | H2 (79,330); H1 (40,060) |
+| ReservationStatus | str | 0 | 3 |  |  |  |  | Check-Out (75,166); Canceled (43,017); No-Show (1,207) |
+| ReservationStatusDate | str | 0 | 926 |  |  |  |  | 2015-10-21 (1,461); 2015-07-06 (805); 2016-11-25 (790) |
+| HotelCode | str | 0 | 2 |  |  |  |  | H2 (79,330); H1 (40,060) |
 
 ## 3. Data-quality findings and the rule that handles each
 
@@ -80,8 +78,8 @@ The offending records (evidence, not just counts):
 
 | HotelCode | ADR | ReservedRoomType | MarketSegment | Adults | Children |
 |---|---|---|---|---|---|
-| H1 | -6.38 | A | Groups | 2 | 0 |
-| H2 | 5400 | A | Offline TA/TO | 2 | 0 |
+| H1 | -6.38 | A                | Groups | 2 | 0 |
+| H2 | 5400 | A                | Offline TA/TO | 2 | 0 |
 
 Zero-guest bookings: **180**; bookings with more than 20 adults: **10**; zero-night stays: **715** (715 before the party rule, 645 after it -- 70 rows overlap).
 
@@ -244,32 +242,104 @@ Group vs transient business (kept room-nights):
 
 ## 9. Show-up rate p(h) -- the M4 input
 
-| cutoff_days | hotel | season | on_books | kept | showup_rate |
+| cutoff_days | hotel | month | on_books | kept | showup_rate |
 |---|---|---|---|---|---|
-| 1 | H1 | High | 7972 | 7857 | 0.99 |
-| 1 | H1 | Low | 6706 | 6552 | 0.98 |
-| 1 | H1 | Shoulder | 11,355 | 11,173 | 0.98 |
-| 1 | H2 | High | 13,972 | 13,679 | 0.98 |
-| 1 | H2 | Low | 9937 | 9508 | 0.96 |
-| 1 | H2 | Shoulder | 20,486 | 20,024 | 0.98 |
-| 7 | H1 | High | 7251 | 7018 | 0.97 |
-| 7 | H1 | Low | 4784 | 4491 | 0.94 |
-| 7 | H1 | Shoulder | 9795 | 9401 | 0.96 |
-| 7 | H2 | High | 13,075 | 12,212 | 0.93 |
-| 7 | H2 | Low | 8302 | 7512 | 0.90 |
-| 7 | H2 | Shoulder | 18,956 | 17,531 | 0.92 |
-| 14 | H1 | High | 6981 | 6546 | 0.94 |
-| 14 | H1 | Low | 4185 | 3707 | 0.89 |
-| 14 | H1 | Shoulder | 8973 | 8368 | 0.93 |
-| 14 | H2 | High | 12,787 | 11,399 | 0.89 |
-| 14 | H2 | Low | 7367 | 6360 | 0.86 |
-| 14 | H2 | Shoulder | 18,079 | 15,938 | 0.88 |
-| 30 | H1 | High | 6495 | 5813 | 0.90 |
-| 30 | H1 | Low | 3203 | 2536 | 0.79 |
-| 30 | H1 | Shoulder | 8119 | 7271 | 0.90 |
-| 30 | H2 | High | 12,255 | 10,207 | 0.83 |
-| 30 | H2 | Low | 6013 | 4626 | 0.77 |
-| 30 | H2 | Shoulder | 16,289 | 13,401 | 0.82 |
+| 1 | H1 | 1 | 1408 | 1376 | 0.98 |
+| 1 | H1 | 2 | 1890 | 1834 | 0.97 |
+| 1 | H1 | 3 | 2291 | 2242 | 0.98 |
+| 1 | H1 | 4 | 2351 | 2311 | 0.98 |
+| 1 | H1 | 5 | 2378 | 2337 | 0.98 |
+| 1 | H1 | 6 | 1939 | 1907 | 0.98 |
+| 1 | H1 | 7 | 2939 | 2900 | 0.99 |
+| 1 | H1 | 8 | 3094 | 3050 | 0.99 |
+| 1 | H1 | 9 | 2017 | 1998 | 0.99 |
+| 1 | H1 | 10 | 2318 | 2285 | 0.99 |
+| 1 | H1 | 11 | 1668 | 1634 | 0.98 |
+| 1 | H1 | 12 | 1740 | 1708 | 0.98 |
+| 1 | H2 | 1 | 2047 | 1968 | 0.96 |
+| 1 | H2 | 2 | 3010 | 2806 | 0.93 |
+| 1 | H2 | 3 | 3895 | 3776 | 0.97 |
+| 1 | H2 | 4 | 3927 | 3851 | 0.98 |
+| 1 | H2 | 5 | 4452 | 4329 | 0.97 |
+| 1 | H2 | 6 | 4217 | 4139 | 0.98 |
+| 1 | H2 | 7 | 4713 | 4601 | 0.98 |
+| 1 | H2 | 8 | 5042 | 4939 | 0.98 |
+| 1 | H2 | 9 | 4082 | 4013 | 0.98 |
+| 1 | H2 | 10 | 4130 | 4055 | 0.98 |
+| 1 | H2 | 11 | 2617 | 2526 | 0.97 |
+| 1 | H2 | 12 | 2263 | 2208 | 0.98 |
+| 7 | H1 | 1 | 770 | 731 | 0.95 |
+| 7 | H1 | 2 | 1320 | 1233 | 0.93 |
+| 7 | H1 | 3 | 1796 | 1716 | 0.96 |
+| 7 | H1 | 4 | 2008 | 1924 | 0.96 |
+| 7 | H1 | 5 | 2081 | 1995 | 0.96 |
+| 7 | H1 | 6 | 1747 | 1690 | 0.97 |
+| 7 | H1 | 7 | 2688 | 2611 | 0.97 |
+| 7 | H1 | 8 | 2816 | 2717 | 0.96 |
+| 7 | H1 | 9 | 1888 | 1833 | 0.97 |
+| 7 | H1 | 10 | 2022 | 1933 | 0.96 |
+| 7 | H1 | 11 | 1264 | 1209 | 0.96 |
+| 7 | H1 | 12 | 1430 | 1318 | 0.92 |
+| 7 | H2 | 1 | 1566 | 1414 | 0.90 |
+| 7 | H2 | 2 | 2467 | 2179 | 0.88 |
+| 7 | H2 | 3 | 3501 | 3198 | 0.91 |
+| 7 | H2 | 4 | 3673 | 3450 | 0.94 |
+| 7 | H2 | 5 | 4128 | 3825 | 0.93 |
+| 7 | H2 | 6 | 4005 | 3710 | 0.93 |
+| 7 | H2 | 7 | 4598 | 4288 | 0.93 |
+| 7 | H2 | 8 | 4472 | 4214 | 0.94 |
+| 7 | H2 | 9 | 3726 | 3464 | 0.93 |
+| 7 | H2 | 10 | 3928 | 3594 | 0.92 |
+| 7 | H2 | 11 | 2355 | 2154 | 0.91 |
+| 7 | H2 | 12 | 1914 | 1765 | 0.92 |
+| 14 | H1 | 1 | 642 | 580 | 0.90 |
+| 14 | H1 | 2 | 1120 | 961 | 0.86 |
+| 14 | H1 | 3 | 1561 | 1426 | 0.91 |
+| 14 | H1 | 4 | 1854 | 1728 | 0.93 |
+| 14 | H1 | 5 | 1932 | 1821 | 0.94 |
+| 14 | H1 | 6 | 1670 | 1567 | 0.94 |
+| 14 | H1 | 7 | 2581 | 2442 | 0.95 |
+| 14 | H1 | 8 | 2730 | 2537 | 0.93 |
+| 14 | H1 | 9 | 1817 | 1716 | 0.94 |
+| 14 | H1 | 10 | 1809 | 1677 | 0.93 |
+| 14 | H1 | 11 | 1132 | 1040 | 0.92 |
+| 14 | H1 | 12 | 1291 | 1126 | 0.87 |
+| 14 | H2 | 1 | 1322 | 1155 | 0.87 |
+| 14 | H2 | 2 | 2095 | 1788 | 0.85 |
+| 14 | H2 | 3 | 3298 | 2903 | 0.88 |
+| 14 | H2 | 4 | 3590 | 3193 | 0.89 |
+| 14 | H2 | 5 | 3919 | 3453 | 0.88 |
+| 14 | H2 | 6 | 3915 | 3485 | 0.89 |
+| 14 | H2 | 7 | 4576 | 4042 | 0.88 |
+| 14 | H2 | 8 | 4296 | 3872 | 0.90 |
+| 14 | H2 | 9 | 3524 | 3167 | 0.90 |
+| 14 | H2 | 10 | 3748 | 3222 | 0.86 |
+| 14 | H2 | 11 | 2209 | 1910 | 0.86 |
+| 14 | H2 | 12 | 1741 | 1507 | 0.87 |
+| 30 | H1 | 1 | 461 | 393 | 0.85 |
+| 30 | H1 | 2 | 813 | 579 | 0.71 |
+| 30 | H1 | 3 | 1295 | 1123 | 0.87 |
+| 30 | H1 | 4 | 1652 | 1478 | 0.89 |
+| 30 | H1 | 5 | 1838 | 1653 | 0.90 |
+| 30 | H1 | 6 | 1561 | 1426 | 0.91 |
+| 30 | H1 | 7 | 2404 | 2165 | 0.90 |
+| 30 | H1 | 8 | 2530 | 2222 | 0.88 |
+| 30 | H1 | 9 | 1733 | 1595 | 0.92 |
+| 30 | H1 | 10 | 1601 | 1422 | 0.89 |
+| 30 | H1 | 11 | 878 | 715 | 0.81 |
+| 30 | H1 | 12 | 1051 | 849 | 0.81 |
+| 30 | H2 | 1 | 1006 | 796 | 0.79 |
+| 30 | H2 | 2 | 1507 | 1171 | 0.78 |
+| 30 | H2 | 3 | 2860 | 2416 | 0.84 |
+| 30 | H2 | 4 | 3408 | 2874 | 0.84 |
+| 30 | H2 | 5 | 3574 | 2993 | 0.84 |
+| 30 | H2 | 6 | 3573 | 3038 | 0.85 |
+| 30 | H2 | 7 | 4536 | 3643 | 0.80 |
+| 30 | H2 | 8 | 4146 | 3526 | 0.85 |
+| 30 | H2 | 9 | 3072 | 2491 | 0.81 |
+| 30 | H2 | 10 | 3375 | 2627 | 0.78 |
+| 30 | H2 | 11 | 1944 | 1544 | 0.79 |
+| 30 | H2 | 12 | 1556 | 1115 | 0.72 |
 
 Computed on one row per booking, with real calendar dates: a booking is on the books at cut-off h if it was made at least h days before arrival and was either kept or cancelled after the cut-off. The warehouse exposes the same calculation through `v_booking`; `models/m4_overbooking.py` runs it there.
 

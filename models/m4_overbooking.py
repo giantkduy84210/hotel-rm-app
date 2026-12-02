@@ -10,15 +10,18 @@ bookings still on the books (the dataset records values as of the day prior to
 arrival; industry practice revises forecasts 7-30 days before arrival).
 """
 
+import calendar
+
 import numpy as np
 from scipy import stats
 
 HOTEL_KEY = {"H1": 1, "H2": 2}
 
 
-def showup_probability(con, hotel: str, season: str, cutoff: int) -> dict:
+def showup_probability(con, hotel: str, month: int, cutoff: int) -> dict:
     """p(h): share of on-the-books bookings (cut-off h days before arrival)
-    that finally showed up. Pooled over the season's arrival nights.
+    that finally showed up. Pooled over the arrival nights of one
+    month-of-year (1-12), across every year in the canonical window.
 
     Reads the shared v_booking view: one row per booking, with real calendar
     dates, so the cut-off comparison is a date difference -- never arithmetic
@@ -31,23 +34,27 @@ def showup_probability(con, hotel: str, season: str, cutoff: int) -> dict:
         JOIN dim_hotel h USING (HotelKey)
         JOIN dim_date ad ON ad.DateKey = b.ArrivalDateKey
         WHERE h.HotelCode = ?
-          AND ad.Season = ?
+          AND ad.Month = ?
           AND b.LeadTime >= ?
           AND (b.IsCanceled = 0
                OR date_diff('day', b.CancelDate, ad.Date) < ?)""",
-        [hotel, season, cutoff, cutoff]).fetchone()
+        [hotel, int(month), cutoff, cutoff]).fetchone()
     on_books, kept = row[0], row[1]
     if not on_books:
-        raise ValueError(f"no on-the-books bookings for {hotel} {season} at cut-off {cutoff}")
+        raise ValueError(
+            f"no on-the-books bookings for {hotel} month {month} at cut-off {cutoff}")
     return {"p": kept / on_books, "on_books": on_books, "kept": kept, "cutoff": cutoff}
 
 
-def season_adr(con, hotel: str, season: str) -> float:
-    """Realised ADR of a hotel-season, from the shared KPI view
+def month_adr(con, hotel: str, month: int) -> float:
+    """Realised ADR of a hotel-month-of-year, from the shared KPI view
     (canonical analysis window — the view filters to InModelWindow)."""
-    return con.execute(
-        "SELECT ADR FROM v_kpi_season WHERE HotelCode = ? AND Season = ?",
-        [hotel, season]).fetchone()[0]
+    row = con.execute(
+        "SELECT ADR FROM v_kpi_month_of_year WHERE HotelCode = ? AND MonthNo = ?",
+        [hotel, int(month)]).fetchone()
+    if row is None:
+        raise ValueError(f"no month-of-year baseline for {hotel} month {month}")
+    return row[0]
 
 
 def expected_pi(B: int, C: int, p: float, r: float, c_w: float) -> float:
@@ -88,20 +95,20 @@ def optimal_booking_limit(C: int, p: float, r: float, c_w: float,
 
 def run(con, params: dict) -> dict:
     hotel = params["hotel"]
-    season = params["season"]
+    month = int(params["month"])
     h = int(params.get("cutoff") or 7)
     cw_mult = float(params.get("walk_cost_multiple") or 1.5)
     reps = int(params.get("mc_reps") or 20000)
     seed = int(params.get("seed") or 42)
 
-    est = showup_probability(con, hotel, season, h)
+    est = showup_probability(con, hotel, month, h)
     p = est["p"]
     if params.get("showup_override") is not None:      # what-if: parameter override at run time
         p = float(params["showup_override"])
         est = dict(est, p_override=p)
     C = con.execute("SELECT CapacityEstimate FROM dim_hotel WHERE HotelCode = ?",
                     [hotel]).fetchone()[0]
-    r = season_adr(con, hotel, season)
+    r = month_adr(con, hotel, month)
     c_w = cw_mult * r
 
     # critical-ratio inversion: smallest B >= C with P(S >= C) >= r / (r + c_w)
@@ -123,7 +130,8 @@ def run(con, params: dict) -> dict:
     return {
         "model_id": "M4",
         "hotel": hotel,
-        "season": season,
+        "month": month,
+        "month_name": calendar.month_name[month],
         "cutoff_days": h,
         "showup_probability": round(p, 4),
         "showup_override_used": params.get("showup_override") is not None,

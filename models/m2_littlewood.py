@@ -21,35 +21,46 @@ import models.m1_forecast as m1
 HOTEL_KEY = {"H1": 1, "H2": 2}
 
 
-def _season_of(con, date) -> str:
-    key = int(np.datetime64(date).astype("datetime64[D]").astype(str).replace("-", ""))
-    row = con.execute("SELECT Season FROM dim_date WHERE DateKey = ?", [key]).fetchone()
-    return row[0] if row else "Shoulder"
-
-
 _SIGMA_CACHE: dict = {}   # hotel -> {"sigma": float, "source": "backtest" | "fallback"}
 
 
 def transient_inputs(con, hotel: str, date: str) -> dict:
     """Default p_H (transient rate) and per-night mu, sigma from M1.
 
-    mu  = M1's forecast for the night (hotel-level) x transient room share
+    month is the month-of-year (1-12) of the arrival date; p_H is the mean
+    realised ADR of kept booking-nights whose STAY night falls in that same
+    month, pooled over the canonical window -- the old season benchmark with
+    Season replaced by Month (and therefore consistent with the
+    v_kpi_month_of_year ADR the interface shows for that month).
+    mu  = M1's forecast for the night (hotel-level) x transient booking share
     sigma = the pooled std of M1's forecast errors (rolling backtest),
             scaled by transient share, cached per hotel.
     """
-    season = _season_of(con, date)
+    month = int(pd.Timestamp(date).month)
+    month_name = pd.Timestamp(date).strftime("%B")
     row = con.execute("""
-        SELECT AVG(f.ADR),            -- transient rate p_H (season mean)
-               SUM(CASE WHEN s.MarketSegment <> 'Groups' THEN 1 ELSE 0 END)::DOUBLE
-                 / COUNT(*)            -- transient booking share
-        FROM fact_room_night f
-        JOIN dim_hotel h USING (HotelKey)
-        JOIN dim_market_segment s USING (MarketSegmentKey)
-        JOIN dim_date d USING (DateKey)
-        WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND d.Season = ?
-          AND d.DateKey <= 20170831""",
-        [hotel, season]).fetchone()
+        WITH nights AS (
+            SELECT AVG(f.ADR) AS p_h    -- p_H: kept booking-nights, stay month
+            FROM fact_room_night f
+            JOIN dim_hotel h USING (HotelKey)
+            JOIN dim_date d ON d.DateKey = f.DateKey
+            WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND d.Month = ?
+              AND d.DateKey <= 20170831
+        ), bookings AS (
+            SELECT SUM(CASE WHEN s.MarketSegment <> 'Groups' THEN 1 ELSE 0 END)::DOUBLE
+                     / COUNT(*) AS transient_share
+            FROM v_booking b
+            JOIN dim_hotel h USING (HotelKey)
+            JOIN dim_market_segment s USING (MarketSegmentKey)
+            JOIN dim_date ad ON ad.DateKey = b.ArrivalDateKey
+            WHERE h.HotelCode = ? AND b.IsCanceled = 0 AND ad.Month = ?
+              AND ad.DateKey <= 20170831
+        )
+        SELECT p_h, transient_share FROM nights, bookings""",
+        [hotel, month, hotel, month]).fetchone()
     p_H, transient_share = row[0], row[1]
+    if p_H is None:
+        raise ValueError(f"no kept bookings arriving in month {month} at {hotel}")
 
     series = m1.read_series(con, hotel)
     cutoff = pd_cutoff = series.index[series.index < np.datetime64(date)][-1]
@@ -78,8 +89,8 @@ def transient_inputs(con, hotel: str, date: str) -> dict:
             _SIGMA_CACHE[hotel] = {"sigma": 26.0, "source": "fallback"}
     sigma = _SIGMA_CACHE[hotel]
     return {"p_H": float(p_H), "mu": mu, "sigma": float(sigma["sigma"]),
-            "sigma_source": sigma["source"], "season": season,
-            "transient_share": float(transient_share)}
+            "sigma_source": sigma["source"], "month": month,
+            "month_name": month_name, "transient_share": float(transient_share)}
 
 
 def expected_min_classic(mu: float, sigma: float, x: float) -> float:
@@ -159,7 +170,8 @@ def run(con, params: dict) -> dict:
         "delta_revenue": round(delta_total, 0),
         "breakeven_rate": round(p_L_star, 2),
         "transient_share": round(defaults["transient_share"], 3),
-        "season": defaults["season"],
+        "month": defaults["month"],
+        "month_name": defaults["month_name"],
         "headline_kpi": round(delta_total, 0),
         "warnings": [] if defaults["sigma_source"] == "backtest" else [
             "no stored M1 backtest found -- demand uncertainty (sigma) fell "

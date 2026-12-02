@@ -13,6 +13,7 @@ comes from run_model(); the dashboard and the OLAP screen use the same
 analytical SQL the experiment scripts use.
 """
 
+import calendar
 import json
 import os
 import sys
@@ -222,35 +223,36 @@ def screen_analytics():
 
     # -- Dice: sub-cube across three dimensions --------------------------
     with tab_dice:
-        st.subheader("Dice -- hotel × season × year")
+        st.subheader("Dice -- hotel × month-of-year × year")
         st.caption("A sub-cube selected on three dimensions at once.")
         c1, c2, c3 = st.columns(3)
         hot_sel = c1.multiselect("Hotels", HOTELS, default=list(HOTELS))
-        seasons = con.execute(
-            "SELECT DISTINCT Season FROM dim_date ORDER BY 1").fetch_df()["Season"].tolist()
-        sea_sel = c2.multiselect("Seasons", seasons, default=seasons)
+        months = list(range(1, 13))
+        mon_sel = c2.multiselect("Months", months, default=months,
+                                 format_func=lambda m: calendar.month_name[m])
         years = [int(y) for y in con.execute(
             "SELECT DISTINCT Year FROM dim_date ORDER BY 1").fetch_df()["Year"]]
         yr_sel = c3.multiselect("Years", years, default=years)
-        if hot_sel and sea_sel and yr_sel:
+        if hot_sel and mon_sel and yr_sel:
             df = con.execute(f"""
-                SELECT h.HotelCode AS hotel, d.Season AS season, d.Year AS year,
+                SELECT h.HotelCode AS hotel, d.Month AS month, d.Year AS year,
                        SUM(CASE WHEN f.IsCanceled = 0 THEN 1 ELSE 0 END) AS room_nights,
                        ROUND(SUM(f.RevenueRealised), 0) AS revenue
                 FROM fact_room_night f
                 JOIN dim_hotel h USING (HotelKey)
                 JOIN dim_date d USING (DateKey)
                 WHERE h.HotelCode IN ({','.join(['?'] * len(hot_sel))})
-                  AND d.Season IN ({','.join(['?'] * len(sea_sel))})
+                  AND d.Month IN ({','.join(['?'] * len(mon_sel))})
                   AND d.Year IN ({','.join(['?'] * len(yr_sel))})
                 GROUP BY 1, 2, 3 ORDER BY 1, 2, 3""",
-                hot_sel + sea_sel + yr_sel).fetch_df()
-            fig = px.bar(df, x="season", y="room_nights", color="hotel",
+                hot_sel + mon_sel + yr_sel).fetch_df()
+            df["month_name"] = df["month"].map(lambda m: calendar.month_name[int(m)])
+            fig = px.bar(df, x="month_name", y="room_nights", color="hotel",
                          facet_col="year", barmode="group", height=360)
             fig.update_layout(margin=dict(l=10, r=10, t=30, b=10),
-                              yaxis_title="room-nights")
+                              yaxis_title="room-nights", xaxis_title=None)
             st.plotly_chart(fig, width="stretch")
-            pivot = df.pivot_table(index=["hotel", "season"], columns="year",
+            pivot = df.pivot_table(index=["hotel", "month_name"], columns="year",
                                    values="room_nights", fill_value=0, aggfunc="sum")
             with st.expander("Result cube"):
                 st.dataframe(pivot, width="stretch")
@@ -265,10 +267,10 @@ def screen_analytics():
                    "kept or cancelled after the cut-off. M4's booking limit is computed from "
                    "this number, not from an assumption.")
         show = []
-        for season in ("High", "Shoulder", "Low"):
-            row = {"Season": season}
+        for month in range(1, 13):
+            row = {"Month": calendar.month_name[month]}
             for h in (1, 7, 14, 30):
-                row[f"h = {h}d"] = round(m4.showup_probability(con, hotel, season, h)["p"], 4)
+                row[f"h = {h}d"] = round(m4.showup_probability(con, hotel, month, h)["p"], 4)
             show.append(row)
         st.dataframe(pd.DataFrame(show), hide_index=True, width="stretch")
 
@@ -522,15 +524,18 @@ def screen_dashboard():
         st.plotly_chart(px.pie(df, values="revenue", names="segment", height=340),
                         width="stretch")
 
-    st.subheader("Occupancy by season (show-up basis, estimated capacity)")
+    st.subheader("Occupancy by month-of-year (show-up basis, estimated capacity)")
     df = con.execute("""
-        SELECT d.Season AS season, d.Date AS night, v.RoomsSold AS rooms,
+        SELECT d.MonthName AS month_name, d.Month AS month_no,
+               d.Date AS night, v.RoomsSold AS rooms,
                v.Capacity AS capacity
         FROM v_daily_hotel v
         JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
         WHERE h.HotelCode = ? AND d.InModelWindow = 1
         ORDER BY d.Date""", [hotel]).fetch_df()
-    fig = px.scatter(df, x="night", y="rooms", color="season",
+    month_order = df.drop_duplicates("month_no").sort_values("month_no")["month_name"].tolist()
+    fig = px.scatter(df, x="night", y="rooms", color="month_name",
+                     category_orders={"month_name": month_order},
                      hover_data=["capacity"], height=300)
     fig.add_hline(y=df["capacity"].max(), line_dash="dot",
                   annotation_text="estimated capacity")
@@ -562,8 +567,8 @@ rate-driven months (rate high, bar lower).
 **Market segment mix** — which segments produced the month's revenue; groups and OTA
 channels carry different rates, so the mix changes the average.
 
-**Occupancy by season** — nightly rooms sold against the capacity line; points stacked on the
-line are sold-out nights, low scatter is the trough.
+**Occupancy by month-of-year** — nightly rooms sold against the capacity line, coloured by
+the demand month; points stacked on the line are sold-out nights, low scatter is the trough.
 """)
 
 
@@ -655,14 +660,12 @@ def screen_rate():
             except ValueError as e:
                 ph = con.execute("""
                     SELECT AVG(f.ADR) FROM fact_room_night f
-                    JOIN dim_hotel h USING (HotelKey) JOIN dim_date d USING (DateKey)
-                    JOIN dim_market_segment s USING (MarketSegmentKey)
+                    JOIN dim_hotel h USING (HotelKey)
+                    JOIN dim_date d ON d.DateKey = f.DateKey
                     WHERE h.HotelCode = ? AND f.IsCanceled = 0
-                      AND s.MarketSegment <> 'Groups'
-                      AND d.Season = (SELECT Season FROM dim_date
-                                      WHERE DateKey = ?)""",
-                    [hotel, int(str(arrival).replace('-', ''))]).fetchone()[0]
-                st.error(f"{e}. The transient rate p_H for this context is about "
+                      AND d.Month = ? AND d.DateKey <= 20170831""",
+                    [hotel, int(str(arrival)[5:7])]).fetchone()[0]
+                st.error(f"{e}. The transient rate p_H for this month is about "
                          f"€{ph:.2f} -- lower the group rate below it "
                          f"(a typical group discount is 70% of p_H).")
         res = st.session_state.get("m2")
@@ -682,7 +685,8 @@ def screen_rate():
                       help="The group rate at which accept and reject are worth the same — "
                            "equal to the opportunity cost of the rooms.")
             c4.metric("Transient rate p_H", f"€{res['p_H']:.2f}",
-                      help="The high fare: season-mean realised ADR of kept bookings in this season.")
+                      help="The high fare: month-of-year mean realised ADR of kept "
+                           "booking-nights arriving in this month.")
 
             # capacity ruler: protection level vs unprotected vs the request
             figR = go.Figure()
@@ -778,7 +782,8 @@ def screen_rate():
 
     with tab3:
         c1, c2, c3 = st.columns(3)
-        season = c1.selectbox("Season", ("High", "Shoulder", "Low"))
+        month = c1.selectbox("Month", list(range(1, 13)), index=7,
+                             format_func=lambda m: calendar.month_name[m])
         cutoff = c2.slider("Cut-off h (days before arrival)", 1, 30, 7,
                            help="Booking snapshot taken h days before arrival. Smaller h sees more "
                                 "information but leaves less time to act on it.")
@@ -797,7 +802,7 @@ def screen_rate():
         if st.button("Set booking limit", type="primary", icon=":material/play_arrow:"):
             try:
                 res = mbms.run_model(con, "M4", {
-                    "hotel": hotel, "season": season, "cutoff": int(cutoff),
+                    "hotel": hotel, "month": int(month), "cutoff": int(cutoff),
                     "walk_cost_multiple": float(cw)}, scenario_name=f"ui-M4-{hotel}")
                 st.session_state["m4"] = res
             except Exception as e:
@@ -860,7 +865,8 @@ def screen_rate():
 
     with tab4:
         c1, c2 = st.columns(2)
-        season = c1.selectbox("Season", ("Low", "Shoulder", "High"))
+        month = c1.selectbox("Month", list(range(1, 13)), index=0,
+                             format_func=lambda m: calendar.month_name[m])
         uplift = c2.slider("RevPAR target uplift", 5, 100, 20, 5, format="%d%%")
         e = st.slider("Price elasticity e (assumed)", -0.95, -0.05, -0.8, 0.05,
                       help="The data contains no price variation, so e cannot be estimated — it "
@@ -877,7 +883,7 @@ def screen_rate():
         if st.button("Find required rate", type="primary", icon=":material/play_arrow:"):
             try:
                 res = mbms.run_model(con, "M5", {
-                    "hotel": hotel, "season": season, "elasticity": float(e),
+                    "hotel": hotel, "month": int(month), "elasticity": float(e),
                     "target_uplift": uplift / 100.0}, scenario_name=f"ui-M5-{hotel}")
                 st.session_state["m5"] = res
             except Exception as e:
@@ -887,8 +893,8 @@ def screen_rate():
             b = res["baseline"]
             c1, c2, c3 = st.columns(3)
             c1.metric("Baseline RevPAR", f"€{b['RevPAR_0']:.2f}",
-                      help="Current season RevPAR from the warehouse: realised ADR × "
-                           "occupancy.")
+                      help="Current month-of-year RevPAR from the warehouse: realised "
+                           "ADR × occupancy.")
             c2.metric("Required ADR", f"€{res['required_adr']:.2f}",
                       f"{res['adr_increase_pct']:.1f}%",
                       help="Rate needed to reach the target under the assumed elasticity — "

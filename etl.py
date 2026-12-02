@@ -14,8 +14,8 @@ Implements Section 4.1 of the report:
               (4) realised-revenue split (booked revenue vs realised revenue)
               (5) capacity estimation   (max rooms sold on any night after warm-up)
   Load      : DuckDB warehouse (2 fact tables, 7 conformed dimensions)
-  Views     : v_booking, v_daily_hotel, v_kpi_monthly, v_kpi_season -- the
-              shared analytical layer the UI and the models both read
+  Views     : v_booking, v_daily_hotel, v_kpi_monthly, v_kpi_month_of_year --
+              the shared analytical layer the UI and the models both read
   Gates     : 6 quality assertions; pipeline exits non-zero if any fails and
               the previously published warehouse is left untouched
   Audit     : etl_run / dq_gate_result / cleaning_rule tables + etl_summary.json
@@ -46,13 +46,6 @@ WARMUP_END = "2015-09-30"          # capacity estimated only from nights after w
 DATA_END = 20170831                 # canonical analysis window: the paper's arrival dates
                                    # end 2017-08-31; later stay-nights (long stays of late
                                    # arrivals) are censored and excluded from model inputs
-SEASON_BY_MONTH = {                # our documented convention (catalog assumption A0)
-    12: "Low", 1: "Low", 2: "Low",
-    3: "Shoulder", 4: "Shoulder", 5: "Shoulder",
-    6: "High", 7: "High", 8: "High",
-    9: "Shoulder", 10: "Shoulder", 11: "Low",
-}
-
 # Portugal national holidays 2015-2017 (the dataset window).  Corpus Christi,
 # 5 October, 1 November and 1 December were suspended 2013-2015 and restored in
 # 2016, hence the gap.  Municipal holidays (e.g. Lisbon 13 June, Faro 7
@@ -135,7 +128,7 @@ CLEANING_RULES = {
 TABLES = ["dim_date", "dim_hotel", "dim_room_type", "dim_market_segment",
           "dim_customer_type", "dim_deposit_type", "dim_channel",
           "fact_room_night", "fact_daily_occupancy"]
-VIEWS = ["v_booking", "v_daily_hotel", "v_kpi_monthly", "v_kpi_season"]
+VIEWS = ["v_booking", "v_daily_hotel", "v_kpi_monthly", "v_kpi_month_of_year"]
 
 VIEW_DDL = """
 -- one row per booking: the booking-level attributes that are repeated on every
@@ -203,9 +196,10 @@ JOIN dim_hotel h USING (HotelKey)
 JOIN dim_date d USING (DateKey)
 GROUP BY 1, 2, 3, 4, 5;
 
--- hotel x season: the baseline inputs of M4 (ADR) and M5 (occupancy, ADR, RevPAR)
-CREATE OR REPLACE VIEW v_kpi_season AS
-SELECT h.HotelCode, d.Season,
+-- hotel x month-of-year (1-12, pooled over years): the baseline inputs of
+-- M4 (ADR) and M5 (occupancy, ADR, RevPAR)
+CREATE OR REPLACE VIEW v_kpi_month_of_year AS
+SELECT h.HotelCode, d.Month AS MonthNo,
        CAST(SUM(v.RoomsSold) AS BIGINT)                        AS RoomNights,
        CAST(SUM(v.Capacity) AS BIGINT)                         AS RoomNightsAvailable,
        SUM(v.Revenue)                                          AS Revenue,
@@ -366,7 +360,6 @@ def build_dims(con: duckdb.DuckDBPyConnection, fn: pd.DataFrame, hotels: pd.Data
     dates["DayName"] = dates["StayDate"].dt.strftime("%A")
     dates["WeekOfYear"] = dates["StayDate"].dt.isocalendar().week.astype(int)
     dates["IsWeekend"] = (dates["DayOfWeek"] >= 5).astype(int)
-    dates["Season"] = dates["Month"].map(SEASON_BY_MONTH)
     holiday_name = dates["StayDate"].dt.strftime("%Y-%m-%d").map(PORTUGAL_HOLIDAYS)
     dates["HolidayName"] = holiday_name
     dates["IsHoliday"] = holiday_name.notna().astype(int)

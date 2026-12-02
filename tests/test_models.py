@@ -52,7 +52,7 @@ def test_m2_run_via_registry(con):
 def test_m2_verdict_tracks_delta_not_threshold(con):
     """A large block below the class threshold can still be worth taking:
     the verdict follows Delta (the exact comparison), not G <= C - y*."""
-    # H1 High-season night: mu ~180 against capacity 187 means 25 rooms exceed
+    # H1 August night: mu ~180 against capacity 187 means 25 rooms exceed
     # the unprotected remainder, yet the block's expected value is positive
     res = mbms.run_model(con, "M2", {
         "hotel": "H1", "arrival_date": "2017-08-11", "nights": 3, "rooms": 25,
@@ -130,7 +130,7 @@ def test_m4_expected_pi_known():
 
 
 def test_m4_run_via_registry(con):
-    res = mbms.run_model(con, "M4", {"hotel": "H2", "season": "High",
+    res = mbms.run_model(con, "M4", {"hotel": "H2", "month": 8,
                                      "cutoff": 7, "mc_reps": 5000}, scenario_name="test")
     assert res["B_star"] >= res["capacity"]
     assert 0 < res["showup_probability"] <= 1
@@ -197,7 +197,7 @@ def test_m5_brentq_matches_closed_form():
 
 
 def test_m5_run_via_registry(con):
-    res = mbms.run_model(con, "M5", {"hotel": "H1", "season": "Low",
+    res = mbms.run_model(con, "M5", {"hotel": "H1", "month": 1,
                                      "elasticity": -0.8, "target_uplift": 0.2},
                          scenario_name="test")
     # the required ADR must achieve the target RevPAR (round-trip check)
@@ -212,7 +212,7 @@ def test_m5_unreachable_target_returns_structured_reason(con):
     """A high sensitivity plus a +20% target has no root in the bracket:
     the run returns reachable=False with a plain-language reason instead
     of raising, so the UI can keep the previous result rendered."""
-    res = mbms.run_model(con, "M5", {"hotel": "H1", "season": "Low",
+    res = mbms.run_model(con, "M5", {"hotel": "H1", "month": 1,
                                      "elasticity": -0.95, "target_uplift": 0.2},
                          scenario_name="test")
     assert res["reachable"] is False

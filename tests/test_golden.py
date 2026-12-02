@@ -6,11 +6,11 @@ so any change that moves them fails loudly here, before it can reach the
 report or the interface:
 
   M1  H1, 28 nights          first forecast night 2017-09-01, total 4,827 rooms
-  M2  H1 2016-08-15, 3n, 25 rooms @ EUR 100   accept, Delta +EUR 521,
-      breakeven EUR 93.05, y* 171.4
-  M3  H1 2017-01-09..15, the 4 default offers   Z* EUR 83,368, 2 of 4 accepted
-  M4  H1 High season, defaults    B* = 192 (+5 over capacity 187)
-  M5  H1 Low, elasticity -0.8, target +20%     required ADR EUR 140.66
+  M2  H1 2016-08-15, 3n, 25 rooms @ EUR 100   reject, Delta -EUR 1,016,
+      breakeven EUR 113.55, y* 180.1, p_H EUR 177.22 (August stay-month ADR)
+  M3  H1 2017-01-09..15, the 4 default offers   Z* EUR 84,513, 2 of 4 accepted
+  M4  H1 August, defaults    B* = 193 (+6 over capacity 187)
+  M5  H1 January, elasticity -0.8, target +20%  required ADR EUR 140.49
   dashboard H1   793 nights / 80.5% occupancy / ADR 96.60 / RevPAR 77.71
 
 The M2 defaults read sigma from the stored M1 backtest (model_catalog.metrics).
@@ -57,10 +57,12 @@ def test_golden_m2_h1_canonical_request(con):
     res = mbms.run_model(con, "M2", {
         "hotel": "H1", "arrival_date": "2016-08-15", "nights": 3,
         "rooms": 25, "rate": 100.0}, scenario_name="golden")
-    assert res["accept"] is True
-    assert res["delta_revenue"] == pytest.approx(521.0, abs=1.0)
-    assert res["breakeven_rate"] == pytest.approx(93.05, abs=0.01)
-    assert res["y_star"] == pytest.approx(171.4, abs=0.1)
+    assert res["month"] == 8 and res["month_name"] == "August"
+    assert res["accept"] is False
+    assert res["delta_revenue"] == pytest.approx(-1_016.0, abs=1.0)
+    assert res["breakeven_rate"] == pytest.approx(113.55, abs=0.01)
+    assert res["y_star"] == pytest.approx(180.1, abs=0.1)
+    assert res["p_H"] == pytest.approx(177.22, abs=0.01)
     assert res["warnings"] == []          # sigma came from the stored backtest
 
 
@@ -79,30 +81,33 @@ def test_golden_m3_h1_default_week(con):
     res = mbms.run_model(con, "M3", {
         "hotel": "H1", "start_date": "2017-01-09", "end_date": "2017-01-15",
         "offers": [dict(o) for o in M3_DEFAULT_OFFERS]}, scenario_name="golden")
-    assert res["optimal_revenue"] == pytest.approx(83_368.0, abs=1.0)
+    assert res["optimal_revenue"] == pytest.approx(84_513.0, abs=1.0)
     assert res["accepted_ids"] == [0, 1]        # the two type-A offers
 
 
 # ----------------------------------------------------------------------
 # M4 -- overbooking
 # ----------------------------------------------------------------------
-def test_golden_m4_h1_high(con):
-    res = mbms.run_model(con, "M4", {"hotel": "H1", "season": "High"},
+def test_golden_m4_h1_august(con):
+    res = mbms.run_model(con, "M4", {"hotel": "H1", "month": 8},
                          scenario_name="golden")
-    assert res["B_star"] == 192
-    assert res["overbooking_level"] == 5        # B* - capacity(187)
+    assert res["month"] == 8 and res["month_name"] == "August"
+    assert res["adr"] == pytest.approx(177.22, abs=0.01)   # v_kpi_month_of_year
+    assert res["B_star"] == 193
+    assert res["overbooking_level"] == 6        # B* - capacity(187)
     assert res["hit_scan_bound"] is False
 
 
 # ----------------------------------------------------------------------
 # M5 -- pricing by goal seeking
 # ----------------------------------------------------------------------
-def test_golden_m5_h1_low(con):
-    res = mbms.run_model(con, "M5", {"hotel": "H1", "season": "Low",
+def test_golden_m5_h1_january(con):
+    res = mbms.run_model(con, "M5", {"hotel": "H1", "month": 1,
                                      "elasticity": -0.8, "target_uplift": 0.20},
                          scenario_name="golden")
+    assert res["month"] == 1 and res["month_name"] == "January"
     assert res["reachable"] is True
-    assert res["required_adr"] == pytest.approx(140.66, abs=0.01)
+    assert res["required_adr"] == pytest.approx(140.49, abs=0.01)
 
 
 # ----------------------------------------------------------------------

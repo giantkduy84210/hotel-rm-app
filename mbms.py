@@ -93,8 +93,8 @@ CATALOG = [
             "required": ["model_id", "hotel", "arrival_date", "nights", "rooms",
                          "p_L", "p_H", "mu", "sigma", "capacity", "y_star",
                          "unprotected_capacity", "accept", "delta_revenue",
-                         "breakeven_rate", "transient_share", "season",
-                         "headline_kpi", "warnings"],
+                         "breakeven_rate", "transient_share", "month",
+                         "month_name", "headline_kpi", "warnings"],
         },
         "assumptions": {
             "A1": "discounted (group) demand arrives before full-fare demand (checkable: group lead times are longer)",
@@ -142,7 +142,7 @@ CATALOG = [
             "A1": "point forecasts taken as given (certainty class; randomness handled upstream by M1/M2)",
             "A2": "per-type capacity estimated by the same max-rooms-sold method as the hotel level",
         },
-        "limitations": "week horizon; transient rates approximated by season averages per type",
+        "limitations": "week horizon; transient rates approximated by month-of-year averages per type",
         "method": "mixed-integer LP (PuLP, CBC solver); dual values of capacity constraints extracted as bid prices",
         "module_path": "models.m3_allocation",
         "version": "1.0",
@@ -162,7 +162,7 @@ CATALOG = [
         },
         "params_schema": {
             "hotel": {"type": "str", "values": ["H1", "H2"], "required": True},
-            "season": {"type": "str", "values": ["High", "Shoulder", "Low"], "required": True},
+            "month": {"type": "int", "min": 1, "max": 12, "required": True},
             "cutoff": {"type": "int", "min": 1, "max": 30, "default": 7},
             "showup_override": {"type": "float", "min": 0.05, "max": 1.0, "default": None},
             "walk_cost_multiple": {"type": "float", "min": 0.5, "max": 5.0, "default": 1.5},
@@ -170,7 +170,7 @@ CATALOG = [
             "seed": {"type": "int", "default": 42},
         },
         "result_schema": {
-            "required": ["model_id", "hotel", "season", "cutoff_days",
+            "required": ["model_id", "hotel", "month", "month_name", "cutoff_days",
                          "showup_probability", "showup_override_used", "on_books",
                          "kept", "capacity", "adr", "walk_cost", "critical_ratio",
                          "B_star", "overbooking_level", "hit_scan_bound",
@@ -190,27 +190,27 @@ CATALOG = [
     {
         "model_id": "M5",
         "name": "Pricing by Goal Seeking",
-        "purpose": "What nightly ADR is needed to reach the target RevPAR in a given season?",
+        "purpose": "What nightly ADR is needed to reach the target RevPAR in a given month of the year?",
         "model_group": "what-if by formula",
         "classification": "static; uncertainty; tactical",
         "variables": {
             "decision": "ADR = nightly average daily rate",
             "uncontrollable_random": "e = price elasticity of demand (value genuinely unknown)",
-            "uncontrollable_parameter": "occ_0, ADR_0 season baselines; target RevPAR",
+            "uncontrollable_parameter": "occ_0, ADR_0 month-of-year baselines; target RevPAR",
             "intermediate": "occ(ADR) = occ_0 (ADR/ADR_0)^e demand response",
             "result": "RevPAR(ADR) = ADR * occ(ADR); required ADR (goal seeking); tornado",
         },
         "params_schema": {
             "hotel": {"type": "str", "values": ["H1", "H2"], "required": True},
-            "season": {"type": "str", "values": ["High", "Shoulder", "Low"], "required": True},
+            "month": {"type": "int", "min": 1, "max": 12, "required": True},
             "elasticity": {"type": "float", "min": -0.99, "max": -0.01, "default": -0.8},
             "target_uplift": {"type": "float", "min": 0.01, "max": 2.0, "default": 0.20},
         },
         # M5 answers in two shapes (reachable / unreachable): the required set
         # is the intersection, the conditional keys of each shape are optional
         "result_schema": {
-            "required": ["model_id", "hotel", "season", "elasticity", "baseline",
-                         "target_revpar", "target_uplift", "reachable",
+            "required": ["model_id", "hotel", "month", "month_name", "elasticity",
+                         "baseline", "target_revpar", "target_uplift", "reachable",
                          "headline_kpi", "warnings"],
             "optional": ["required_adr", "adr_increase_pct",
                          "occupancy_at_required_adr", "tornado", "sensitivity",

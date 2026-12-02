@@ -6,7 +6,7 @@ given night -- so the replay processes bookings in chronological booking order
 and tracks, for every stay night, the accepted bookings covering it:
 
     * no overbooking:  L = C'
-    * optimal:          L = B*(season of the night, capacity C')
+    * optimal:          L = B*(month-of-year of the night, capacity C')
     * accept-all:       L = infinity
 
 Survivors are the finally-kept bookings among the accepted (actual outcomes
@@ -96,7 +96,7 @@ def main():
         bookings = load_bookings(con, hotel)
         window = [r[0] for r in con.execute(
             "SELECT DateKey FROM dim_date WHERE DateKey BETWEEN 20160701 AND 20170831").fetchall()]
-        season_of = dict(con.execute("SELECT DateKey, Season FROM dim_date").fetchall())
+        month_of = dict(con.execute("SELECT DateKey, Month FROM dim_date").fetchall())
         r_of_night = dict(con.execute("""
             SELECT f.DateKey, AVG(f.ADR) FROM fact_room_night f
             JOIN dim_hotel h USING (HotelKey)
@@ -108,13 +108,13 @@ def main():
         for stress in (1.0, 0.9, 0.8):
             Cs = int(round(C * stress))
             # optimal limits recomputed at the stressed capacity
-            B_star = {s: m4.optimal_booking_limit(
-                Cs, m4.showup_probability(con, hotel, s, 7)["p"], adr, c_w)
-                for s in ("High", "Shoulder", "Low")}
+            B_star = {m: m4.optimal_booking_limit(
+                Cs, m4.showup_probability(con, hotel, m, 7)["p"], adr, c_w)[0]
+                for m in range(1, 13)}
             pol = {
                 "no_overbooking": replay(bookings, None, lambda d: Cs, Cs, r_of_night, c_w, window),
                 "optimal": replay(bookings, None,
-                                  lambda d: B_star[season_of[d]], Cs, r_of_night, c_w, window),
+                                  lambda d: B_star[month_of[d]], Cs, r_of_night, c_w, window),
                 "accept_all": replay(bookings, None, lambda d: None, Cs, r_of_night, c_w, window),
             }
             pol["B_star"] = B_star

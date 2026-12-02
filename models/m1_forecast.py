@@ -117,9 +117,14 @@ def best_method(con, hotel: str) -> tuple[str, str | None]:
 
 
 def backtest(con, hotel: str, horizon: int = 28, n_cutoffs: int = 12,
-             methods=("holt_winters", "snaive7", "yoy_snaive364")) -> dict:
+             methods: tuple[str, ...] | None = None) -> dict:
     """Rolling monthly cut-offs: at each, train on data up to the cut-off,
-    forecast the next `horizon` days, score against the realised demand."""
+    forecast the next `horizon` days, score against the realised demand.
+
+    `methods` defaults to every entry of METHODS, so a newly registered
+    forecasting method enters the backtest without touching this function.
+    """
+    methods = methods or tuple(METHODS)
     series = read_series(con, hotel)
     cutoffs = pd.date_range(series.index[-1] - pd.offsets.Day(horizon * n_cutoffs + 30),
                             series.index[-1] - pd.offsets.Day(horizon), freq="30D")[-n_cutoffs:]

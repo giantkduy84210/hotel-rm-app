@@ -33,19 +33,19 @@ def _per_type_capacity(con, hotel: str) -> dict:
     return dict(rows)
 
 
-def _transient_rates(con, hotel: str, season: str) -> dict:
-    """r_{d,t}: mean realised ADR of transient bookings per (type, season)."""
+def _transient_rates(con, hotel: str) -> dict:
+    """r_{t,m}: mean realised ADR of transient bookings per
+    (room type, month-of-year 1-12)."""
     rows = con.execute("""
-        SELECT r.ReservedRoomType, AVG(f.ADR)
+        SELECT r.ReservedRoomType, d.Month, AVG(f.ADR)
         FROM fact_room_night f
         JOIN dim_hotel h USING (HotelKey)
         JOIN dim_room_type r ON r.RoomTypeKey = f.ReservedRoomTypeKey
         JOIN dim_date d USING (DateKey)
         JOIN dim_market_segment s USING (MarketSegmentKey)
         WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND s.MarketSegment <> 'Groups'
-          AND d.Season = ?
-        GROUP BY 1""", [hotel, season]).fetchall()
-    return {k: float(v) for k, v in rows}
+        GROUP BY 1, 2""", [hotel]).fetchall()
+    return {(k, int(m)): float(v) for k, m, v in rows}
 
 
 def _transient_shares(con, hotel: str) -> dict:
@@ -107,24 +107,28 @@ def run(con, params: dict) -> dict:
     shares = _transient_shares(con, hotel)
     D_hat = _forecast_per_night(con, hotel, dates)
 
-    # rates by season of each night
+    # rates by month-of-year of each night
     rate_cache: dict = {}
-    # fallback = mean of all known transient rates for this hotel+season
-    _all_rates = _transient_rates(con, hotel, "Shoulder")
-    _fallback_rate = float(np.mean(list(_all_rates.values()))) if _all_rates else 80.0
-    _rate_fallback_used: set = set()   # (room_type, season) pairs priced by the fallback
+    rates = _transient_rates(con, hotel)
+    # fallback = mean of the known transient rates for this hotel+month (or,
+    # when the month has no rate at all, the hotel-wide mean)
+    _month_rates: dict = {}
+    for (t, m), v in rates.items():
+        _month_rates.setdefault(m, []).append(v)
+    _overall_rate = float(np.mean(list(rates.values()))) if rates else 80.0
+    _rate_fallback_used: set = set()   # (room_type, month) pairs priced by the fallback
     types = sorted(K)
 
     def rate_for(t: str, d: pd.Timestamp) -> float:
-        key = int(d.strftime("%Y%m%d"))
-        season = con.execute("SELECT Season FROM dim_date WHERE DateKey = ?", [key]).fetchone()[0]
-        if (t, season) not in rate_cache:
-            rate = _transient_rates(con, hotel, season).get(t)
+        month = int(d.month)
+        if (t, month) not in rate_cache:
+            rate = rates.get((t, month))
             if rate is None:
-                rate = _fallback_rate
-                _rate_fallback_used.add((t, season))
-            rate_cache[(t, season)] = rate
-        return rate_cache[(t, season)]
+                vals = _month_rates.get(month)
+                rate = float(np.mean(vals)) if vals else _overall_rate
+                _rate_fallback_used.add((t, month))
+            rate_cache[(t, month)] = rate
+        return rate_cache[(t, month)]
 
     prob = pulp.LpProblem("allocation", pulp.LpMaximize)
     y = {(d.strftime("%Y-%m-%d"), t): pulp.LpVariable(f"y_{d.strftime('%Y%m%d')}_{t}", lowBound=0)
@@ -219,9 +223,9 @@ def run(con, params: dict) -> dict:
         for i, o in enumerate(offers)]
 
     # transient-rate fallbacks used in this run, visible instead of silent
-    warnings = [f"no stored transient rate for room type {t} in {s} season -- "
-                f"priced at the hotel average EUR {_fallback_rate:.2f}"
-                for t, s in sorted(_rate_fallback_used)]
+    warnings = [f"no stored transient rate for room type {t} in month {m} -- "
+                f"priced at the month average EUR {rate_cache[(t, m)]:.2f}"
+                for t, m in sorted(_rate_fallback_used)]
 
     return {
         "model_id": "M3",
