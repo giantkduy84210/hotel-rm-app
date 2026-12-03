@@ -726,6 +726,43 @@ def m3_context(hotel: str, start: str, end: str):
     }
 
 
+# ─── GET /api/m3/latest/{hotel} ──────────────────────────────
+@app.get("/api/m3/latest/{hotel}")
+def m3_latest(hotel: str):
+    """The most recent allocation plan logged for this hotel.
+
+    The desk view applies the plan rather than making one: it needs the
+    window and the bid price of each (night, room type), which the revenue
+    manager's last M3 run already produced and the run log already stores.
+    No model is re-run here -- the numbers are read back verbatim."""
+    con = get_db()
+    require_hotel(con, hotel)
+    try:
+        row = con.execute(
+            """SELECT run_at, params, result FROM fact_scenario_run
+               WHERE model_id = 'M3'
+                 AND json_extract_string(params, '$.hotel') = ?
+               ORDER BY run_at DESC LIMIT 1""",
+            [hotel]).fetchone()
+    finally:
+        con.close()
+    if row is None:
+        raise HTTPException(
+            404, "No allocation plan has been logged for this hotel yet.")
+    run_at, params, result = row
+    params = json.loads(params) if isinstance(params, str) else params
+    result = json.loads(result) if isinstance(result, str) else result
+    return {
+        "hotel": hotel,
+        "run_at": run_at.isoformat() if hasattr(run_at, "isoformat") else str(run_at),
+        "window": result.get("window"),
+        "optimal_revenue": result.get("optimal_revenue"),
+        "accepted_count": len(result.get("accepted_ids") or []),
+        "offer_count": len(params.get("offers") or []),
+        "bid_prices": result.get("bid_prices") or [],
+    }
+
+
 # ─── POST /api/run/{model_id} ────────────────────────────────
 class RunRequest(BaseModel):
     params: dict
