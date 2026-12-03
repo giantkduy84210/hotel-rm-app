@@ -67,14 +67,15 @@ def required_adr(occ0: float, adr0: float, e: float, target: float) -> float:
 
 
 def sensitivity_levels(occ0: float, adr0: float, e: float, target: float,
-                      levels=(-20, -10, -5, 5, 10, 20)) -> dict:
-    """Multi-level one-way sensitivity of the required ADR (7 points/parameter).
+                      levels=tuple(range(-20, 21))) -> dict:
+    """Multi-level one-way sensitivity of the required ADR (41 points/parameter).
 
-    Each point is the closed form evaluated at that parameter level with the
-    other three held at base. Points carry the raw value and an in-bracket
-    flag, where the bracket is the economic search range of the goal seeking
-    itself ([0.1*ADR0, 12*ADR0]); a point outside it is mathematically valid
-    but economically absurd, and the interface marks it as such.
+    Every integer percentage from -20% to +20% is evaluated so the interface
+    can drive a 1–20% shock slider without interpolating. Each point carries
+    the raw value and an in-bracket flag, where the bracket is the economic
+    search range of the goal seeking itself ([0.1*ADR0, 12*ADR0]); a point
+    outside it is mathematically valid but economically absurd, and the
+    interface marks it as such.
     """
     br_lo, br_hi = 0.1 * adr0, 12.0 * adr0
 
