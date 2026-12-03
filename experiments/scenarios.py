@@ -107,27 +107,30 @@ def main():
           f"range {min((b['bid_price'] for b in bp), default=0):.1f}"
           f"-{max((b['bid_price'] for b in bp), default=0):.1f}")
 
-    # S4 follow-up: raise a rejected offer's rate to breakeven and re-run
-    rejected = [o for o in res["offers"] if not o["accepted"]]
+    # S4 follow-up: raise the first rejected offer's rate until the LP takes
+    # it, with every other offer still competing for the same week.
+    rejected = [i for i, o in enumerate(res["offers"]) if not o["accepted"]]
     if rejected:
-        o0 = rejected[0]["offer"]
-        # breakeven: the offer's nightly rate at which accepting becomes optimal --
-        # probe upward until the verdict flips (the LP's own breakeven)
+        k = rejected[0]
+        o0 = offers[k]
+
+        def taken(rate):
+            trial = [dict(o, rate=rate) if i == k else o for i, o in enumerate(offers)]
+            r = run_model(con, "M3", dict(week, offers=trial),
+                          scenario_name="S4-breakeven-probe")
+            return k in r["accepted_ids"]
+
         lo, hi = o0["rate"], 200.0
         for _ in range(20):
             mid = round((lo + hi) / 2, 2)
-            r2 = run_model(con, "M3", dict(week, offers=[dict(o0, rate=mid)]),
-                           scenario_name="S4-breakeven-probe")
-            if r2["accepted_ids"] == [0]:
+            if taken(mid):
                 hi = mid
             else:
                 lo = mid
-        r_final = run_model(con, "M3", dict(week, offers=[dict(o0, rate=hi)]),
-                             scenario_name="S4-breakeven-final")
         out["S4"]["breakeven_probe"] = {"offer": o0, "breakeven_rate": hi,
-                                        "accepted_at_breakeven": r_final["accepted_ids"] == [0]}
+                                        "accepted_at_breakeven": taken(hi)}
         print(f"  rejected offer {o0['arrival']} {o0['room_type']}: breakeven rate = {hi} "
-              f"(accepted there: {r_final['accepted_ids'] == [0]})")
+              f"(accepted there: {taken(hi)}; the other four offers still compete)")
 
     OUT.mkdir(exist_ok=True)
     (OUT / "scenarios.json").write_text(json.dumps(out, indent=2, default=str))

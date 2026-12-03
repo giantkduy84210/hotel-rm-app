@@ -29,6 +29,73 @@ import duckdb
 # directory's duties -- catalog, model definitions, availability & capability
 # -- not the fields; this schema is our design, column by column).
 # ----------------------------------------------------------------------
+# Plain-language account of each model, stored beside the technical text
+# (model_catalog.how_it_works / plain_assumptions / plain_limits). The Models
+# screen shows these first; `method` / `assumptions` / `limitations` stay as
+# the precise reference the report quotes.
+PLAIN = {
+    "M1": {
+        "how": [
+            "Looks at how many rooms were sold each night in the past.",
+            "Learns two patterns: the overall trend and the weekly rhythm (weekends differ from weekdays).",
+            "Projects both forward. It also tries simple rules such as \"same as last week\" and keeps whichever predicted best on past data.",
+        ],
+        "assumes": [
+            "The weekly pattern keeps repeating.",
+            "The method is chosen by testing on past data, not assumed.",
+        ],
+        "limits": "Based on rooms actually sold, so it can undershoot demand on nights that sold out.",
+    },
+    "M2": {
+        "how": [
+            "Estimates how many rooms regular guests will take that night, and how uncertain that is.",
+            "Works out what holding the rooms would earn, compared with what the group would pay.",
+            "Says accept if the group earns more, and gives the lowest rate at which it would.",
+        ],
+        "assumes": [
+            "Groups book earlier than regular guests (the data shows longer lead times).",
+            "Regular demand varies around the forecast in a bell-shaped way.",
+        ],
+        "limits": "One request at a time, for one hotel. Several groups competing for the same week are handled by Allocation.",
+    },
+    "M3": {
+        "how": [
+            "Lists every group offer for the week and the rooms each night can hold.",
+            "Finds the mix of offers and regular guests that earns the most without overfilling any night.",
+            "Reports what a room-night is worth (the bid price) and the lowest rate each offer needs to be taken.",
+        ],
+        "assumes": [
+            "The demand forecast is taken as given.",
+            "Each room type's capacity is estimated from the most rooms ever sold.",
+        ],
+        "limits": "One week at a time. Regular guests are priced at the month's average rate per room type, and their demand is capped by the forecast and the room type's usual share of the month.",
+    },
+    "M4": {
+        "how": [
+            "Checks what share of bookings usually show up, counted a few days before arrival.",
+            "Compares the income from one more booking with the cost of walking a guest if everyone shows.",
+            "Picks the number of bookings where adding one more stops paying off, then double-checks it with a simulation.",
+        ],
+        "assumes": [
+            "Each booking shows up independently, with the same chance.",
+            "The cost of walking a guest is a management choice (default: 1.5 times the room rate).",
+        ],
+        "limits": "One night at a time. Real show-ups are less even than this simple model assumes.",
+    },
+    "M5": {
+        "how": [
+            "Takes the month's usual occupancy and room rate.",
+            "Assumes occupancy falls as the price rises, at a rate you set (price sensitivity).",
+            "Searches for the room rate that reaches your revenue target, and shows how the answer moves if each input is off by 20%.",
+        ],
+        "assumes": [
+            "The price sensitivity is set by you: the data has no price changes to measure it from.",
+            "It must be between -1 and 0 (higher prices lose some guests, not all).",
+        ],
+        "limits": "Ignores the economy and competitor prices, since the data has neither. If the target is out of reach, it says so.",
+    },
+}
+
 CATALOG = [
     {
         "model_id": "M1",
@@ -142,7 +209,7 @@ CATALOG = [
             "A1": "point forecasts taken as given (certainty class; randomness handled upstream by M1/M2)",
             "A2": "per-type capacity estimated by the same max-rooms-sold method as the hotel level",
         },
-        "limitations": "week horizon; transient rates approximated by month-of-year averages per type",
+        "limitations": "week horizon; transient rates approximated by month-of-year averages per type; non-group demand bound per type = the nightly room forecast x the type's non-group share of the month's room-nights (month-of-year, same window as M1)",
         "method": "mixed-integer LP (PuLP, CBC solver); dual values of capacity constraints extracted as bid prices",
         "module_path": "models.m3_allocation",
         "version": "1.0",
@@ -276,6 +343,8 @@ def init_mbms(con: duckdb.DuckDBPyConnection) -> None:
         )""")
     # migrate an existing warehouse in place (no rebuild required)
     _add_column_if_missing(con, "model_catalog", "result_schema", "VARCHAR")
+    for col in ("how_it_works", "plain_assumptions", "plain_limits"):
+        _add_column_if_missing(con, "model_catalog", col, "VARCHAR")
     _add_column_if_missing(con, "fact_scenario_run", "model_version", "VARCHAR")
     _add_column_if_missing(con, "fact_scenario_run", "duration_ms", "DOUBLE")
     now = datetime.now(timezone.utc)
@@ -289,14 +358,18 @@ def init_mbms(con: duckdb.DuckDBPyConnection) -> None:
             """INSERT OR REPLACE INTO model_catalog
                (model_id, name, purpose, model_group, classification, variables,
                 params_schema, result_schema, assumptions, limitations, method,
-                module_path, version, metrics, created_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                module_path, version, metrics, created_at,
+                how_it_works, plain_assumptions, plain_limits)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             [m["model_id"], m["name"], m["purpose"], m["model_group"],
              m["classification"], json.dumps(m["variables"]),
              json.dumps(m["params_schema"]), json.dumps(m["result_schema"]),
              json.dumps(m["assumptions"]),
              m["limitations"], m["method"], m["module_path"], m["version"],
-             existing.get(m["model_id"]), now])
+             existing.get(m["model_id"]), now,
+             json.dumps(PLAIN[m["model_id"]]["how"]),
+             json.dumps(PLAIN[m["model_id"]]["assumes"]),
+             PLAIN[m["model_id"]]["limits"]])
     # backfill stable run ids for legacy rows: early inserts used DuckDB's
     # DEFAULT (NULL) for run_id, which surfaced as "#--" in the history UI.
     # Idempotent: only touches NULL rows, continuing from the current maximum.
@@ -418,22 +491,60 @@ def _validate_result(model_id: str, result_schema: dict, result: dict) -> None:
 
 
 def run_model(con: duckdb.DuckDBPyConnection, model_id: str, params: dict,
-              scenario_name: str | None = None) -> dict:
-    """The single entry point every caller goes through (UI, experiments, tests)."""
+              scenario_name: str | None = None,
+              trace: list | None = None) -> dict:
+    """The single entry point every caller goes through (UI, experiments, tests).
+
+    If `trace` is a list, each stage appends {step, status, detail, ms}; a stage
+    that fails appends status "failed" before the error propagates (used by the
+    Models page to show how the MBMS works)."""
+    def mark(step, status, detail, t_start, **data):
+        if trace is not None:
+            trace.append({"step": step, "status": status, "detail": detail,
+                          "ms": round((time.perf_counter() - t_start) * 1000.0, 1),
+                          "data": data})
+
+    t = time.perf_counter()
     row = con.execute(
         """SELECT module_path, params_schema, result_schema, version
            FROM model_catalog WHERE model_id = ?""", [model_id]).fetchone()
     if row is None:
+        mark("registry", "failed", f"{model_id} is not in the catalog", t)
         raise ValueError(f"unknown model: {model_id} (not in model_catalog)")
     module_path, schema_json, result_schema_json, version = row
-    _validate({"model_id": model_id, "params_schema": json.loads(schema_json)}, params)
+    mark("registry", "ok", f"found {model_id} v{version} -> {module_path}", t,
+         version=version, module=module_path)
+
+    t = time.perf_counter()
+    schema = json.loads(schema_json)
+    try:
+        _validate({"model_id": model_id, "params_schema": schema}, params)
+    except ValueError as e:
+        mark("check inputs", "failed", str(e), t)
+        raise
+    mark("check inputs", "ok",
+         f"{len(params)} of {len(schema)} declared parameters valid", t,
+         given=sorted(params), declared=len(schema))
 
     module = importlib.import_module(module_path)
     t0 = time.perf_counter()
     result = module.run(con, params)
     duration_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-    _validate_result(model_id, json.loads(result_schema_json), result)
+    mark("run model", "ok", f"{module_path}.run()", t0)
 
+    t = time.perf_counter()
+    result_schema = json.loads(result_schema_json)
+    try:
+        _validate_result(model_id, result_schema, result)
+    except ValueError as e:
+        mark("check result", "failed", str(e), t)
+        raise
+    mark("check result", "ok",
+         f"{len(result)} keys, all declared in the result contract", t,
+         keys=len(result), allowed=len(set(result_schema["required"])
+                                       | set(result_schema.get("optional", []))))
+
+    t = time.perf_counter()
     headline = result.get("headline_kpi")
     # stable pseudo-id: DuckDB has no identity column and DEFAULT would be
     # NULL, so the id is generated at insert as max+1 (single-writer registry;
@@ -446,8 +557,10 @@ def run_model(con: duckdb.DuckDBPyConnection, model_id: str, params: dict,
             run_at, model_version, duration_ms)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         [run_id, model_id, scenario_name, json.dumps(params, default=str),
-         json.dumps(result, default=str), headline, datetime.now(timezone.utc),
+         json.dumps(result, default=str), headline, datetime.now(timezone.utc).replace(tzinfo=None),
          version, duration_ms])
+    mark("log the run", "ok", f"saved as run #{run_id} in fact_scenario_run", t,
+         run_id=int(run_id))
     return result
 
 

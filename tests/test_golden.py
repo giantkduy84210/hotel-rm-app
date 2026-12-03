@@ -8,7 +8,7 @@ report or the interface:
   M1  H1, 28 nights          first forecast night 2017-09-01, total 4,827 rooms
   M2  H1 2016-08-15, 3n, 25 rooms @ EUR 100   reject, Delta -EUR 1,016,
       breakeven EUR 113.55, y* 180.1, p_H EUR 177.22 (August stay-month ADR)
-  M3  H1 2017-01-09..15, the 4 default offers   Z* EUR 84,513, 2 of 4 accepted
+  M3  H1 2017-01-09..15, the 4 default offers   Z* EUR 33,332, 2 of 4 accepted, no bid prices
   M4  H1 August, defaults    B* = 193 (+6 over capacity 187)
   M5  H1 January, elasticity -0.8, target +20%  required ADR EUR 140.49
   dashboard H1   793 nights / 80.5% occupancy / ADR 96.60 / RevPAR 77.71
@@ -81,8 +81,11 @@ def test_golden_m3_h1_default_week(con):
     res = mbms.run_model(con, "M3", {
         "hotel": "H1", "start_date": "2017-01-09", "end_date": "2017-01-15",
         "offers": [dict(o) for o in M3_DEFAULT_OFFERS]}, scenario_name="golden")
-    assert res["optimal_revenue"] == pytest.approx(84_513.0, abs=1.0)
+    assert res["optimal_revenue"] == pytest.approx(33_332.0, abs=1.0)
     assert res["accepted_ids"] == [0, 1]        # the two type-A offers
+    # January demand (~77-95 rooms a night) never fills the 187-room hotel,
+    # so no room has an opportunity cost
+    assert res["bid_prices"] == []
 
 
 # ----------------------------------------------------------------------

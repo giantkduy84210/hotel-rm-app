@@ -198,3 +198,24 @@ def run(con, params: dict) -> dict:
             f"back to the hard-coded {defaults['sigma']:.1f} rooms instead of "
             "the backtest's pooled error (run experiments/backtest_m1.py)"],
     }
+
+
+def breakeven_curve(con, hotel: str, date: str, sizes=None, p_H=None) -> dict:
+    """Breakeven group rate for a range of group sizes, same inputs and the
+    same formula as run() (p_L* = p_H * (E[min(D,C)] - E[min(D,C-G)]) / G).
+
+    Read-only: nothing is logged to fact_scenario_run. It lets the interface
+    show how the minimum acceptable rate moves with the size of the block."""
+    d = transient_inputs(con, hotel, date)
+    C = con.execute("SELECT CapacityEstimate FROM dim_hotel WHERE HotelCode = ?",
+                    [hotel]).fetchone()[0]
+    pH = float(p_H) if p_H else d["p_H"]
+    mu, sigma = d["mu"], d["sigma"]
+    sizes = sizes or [g for g in range(5, 101, 5)]
+    e_c = expected_min_classic(mu, sigma, C)
+    points = [{"rooms": int(g),
+               "breakeven": round(float(pH * (e_c - expected_min_classic(mu, sigma, C - g)) / g), 2)}
+              for g in sizes if 1 <= g < C]
+    return {"hotel": hotel, "arrival_date": date, "capacity": int(C),
+            "p_H": round(pH, 2), "mu": round(mu, 1), "sigma": round(sigma, 1),
+            "points": points}

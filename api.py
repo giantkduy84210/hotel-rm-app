@@ -660,6 +660,21 @@ def m2_defaults(hotel: str, date: str):
     }
 
 
+# ─── GET /api/m2/curve/{hotel} ───────────────────────────────
+@app.get("/api/m2/curve/{hotel}")
+def m2_curve(hotel: str, date: str, p_H: Optional[float] = None):
+    """Breakeven group rate by group size for an arrival date (read-only,
+    not logged). Delegates to M2's own breakeven_curve()."""
+    con = get_db()
+    require_hotel(con, hotel)
+    try:
+        return m2.breakeven_curve(con, hotel, date, p_H=p_H)
+    except (ValueError, IndexError) as e:
+        raise HTTPException(422, str(e))
+    finally:
+        con.close()
+
+
 # ─── GET /api/m3/context/{hotel} ─────────────────────────────
 @app.get("/api/m3/context/{hotel}")
 def m3_context(hotel: str, start: str, end: str):
@@ -726,43 +741,6 @@ def m3_context(hotel: str, start: str, end: str):
     }
 
 
-# ─── GET /api/m3/latest/{hotel} ──────────────────────────────
-@app.get("/api/m3/latest/{hotel}")
-def m3_latest(hotel: str):
-    """The most recent allocation plan logged for this hotel.
-
-    The desk view applies the plan rather than making one: it needs the
-    window and the bid price of each (night, room type), which the revenue
-    manager's last M3 run already produced and the run log already stores.
-    No model is re-run here -- the numbers are read back verbatim."""
-    con = get_db()
-    require_hotel(con, hotel)
-    try:
-        row = con.execute(
-            """SELECT run_at, params, result FROM fact_scenario_run
-               WHERE model_id = 'M3'
-                 AND json_extract_string(params, '$.hotel') = ?
-               ORDER BY run_at DESC LIMIT 1""",
-            [hotel]).fetchone()
-    finally:
-        con.close()
-    if row is None:
-        raise HTTPException(
-            404, "No allocation plan has been logged for this hotel yet.")
-    run_at, params, result = row
-    params = json.loads(params) if isinstance(params, str) else params
-    result = json.loads(result) if isinstance(result, str) else result
-    return {
-        "hotel": hotel,
-        "run_at": run_at.isoformat() if hasattr(run_at, "isoformat") else str(run_at),
-        "window": result.get("window"),
-        "optimal_revenue": result.get("optimal_revenue"),
-        "accepted_count": len(result.get("accepted_ids") or []),
-        "offer_count": len(params.get("offers") or []),
-        "bid_prices": result.get("bid_prices") or [],
-    }
-
-
 # ─── POST /api/run/{model_id} ────────────────────────────────
 class RunRequest(BaseModel):
     params: dict
@@ -785,6 +763,25 @@ def run_model_endpoint(model_id: str, req: RunRequest):
         con.close()
 
 
+# ─── POST /api/mbms/trace/{model_id} ─────────────────────────
+@app.post("/api/mbms/trace/{model_id}")
+def mbms_trace(model_id: str, req: RunRequest):
+    """Run one model through the MBMS and return what each stage did. A
+    rejected request is a normal answer here (steps + error), not an HTTP error."""
+    con = get_db_rw()
+    steps: list = []
+    try:
+        mbms.init_mbms(con)
+        result = mbms.run_model(con, model_id, req.params,
+                                scenario_name="MBMS trace", trace=steps)
+        return {"ok": True, "steps": steps, "headline_kpi": result.get("headline_kpi"),
+                "error": None}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "steps": steps, "headline_kpi": None, "error": str(e)}
+    finally:
+        con.close()
+
+
 # ─── GET /api/backtest/{hotel} ───────────────────────────────
 @app.get("/api/backtest/{hotel}")
 def backtest(hotel: str):
@@ -801,17 +798,16 @@ def backtest(hotel: str):
 
 
 # ─── GET /api/runs ───────────────────────────────────────────
-@app.get("/api/runs")
-def list_runs(model_id: Optional[str] = None, limit: int = 20,
-              include_tests: bool = False):
-    """Scenario runs, newest first. Test-suite artifacts (scenario_name in
-    test / contract / golden) are excluded by default -- the manager's
-    history screen shows decision runs, not the test log."""
-    con = get_db()
-    q = """
-        SELECT r.run_id, r.model_id, r.scenario_name, r.run_at,
-               r.params, r.result, r.headline_kpi
-        FROM fact_scenario_run r"""
+_PROBE = "(r.scenario_name ILIKE '%probe%' OR r.scenario_name = 'MBMS trace')"
+_SORTS = {
+    "newest": "r.run_id DESC",
+    "oldest": "r.run_id ASC",
+    "kpi_desc": "r.headline_kpi DESC NULLS LAST, r.run_id DESC",
+    "kpi_asc": "r.headline_kpi ASC NULLS LAST, r.run_id DESC",
+}
+
+
+def _runs_where(model_id, include_tests, source, q):
     conds, args = [], []
     if model_id:
         conds.append("r.model_id = ?")
@@ -819,10 +815,32 @@ def list_runs(model_id: Optional[str] = None, limit: int = 20,
     if not include_tests:
         conds.append("(r.scenario_name IS NULL OR r.scenario_name NOT IN "
                      "('test', 'contract', 'golden'))")
-    if conds:
-        q += " WHERE " + " AND ".join(conds)
-    rows = con.execute(q + " ORDER BY r.run_at DESC LIMIT ?",
-                       args + [limit]).fetchall()
+    if source == "mine":          # run from a screen: no scenario name
+        conds.append("r.scenario_name IS NULL")
+    elif source == "scenarios":   # named experiment runs, without probes/traces
+        conds.append(f"r.scenario_name IS NOT NULL AND NOT {_PROBE}")
+    elif source == "probes":      # internal probes and MBMS traces
+        conds.append(_PROBE)
+    if q:
+        conds.append("r.scenario_name ILIKE ?")
+        args.append(f"%{q}%")
+    return (" WHERE " + " AND ".join(conds)) if conds else "", args
+
+
+@app.get("/api/runs")
+def list_runs(model_id: Optional[str] = None, limit: int = 50, offset: int = 0,
+              include_tests: bool = False, source: str = "all",
+              sort: str = "newest", q: Optional[str] = None):
+    """Scenario runs. Test-suite artifacts are excluded by default; `source`
+    narrows to runs from the screens, named scenarios, or probes/traces."""
+    con = get_db()
+    where, args = _runs_where(model_id, include_tests, source, q)
+    order = _SORTS.get(sort, _SORTS["newest"])
+    rows = con.execute(
+        f"""SELECT r.run_id, r.model_id, r.scenario_name, r.run_at,
+                   r.params, r.result, r.headline_kpi
+            FROM fact_scenario_run r{where} ORDER BY {order} LIMIT ? OFFSET ?""",
+        args + [max(1, limit), max(0, offset)]).fetchall()
     con.close()
     out = []
     for r in rows:
@@ -842,20 +860,37 @@ def list_runs(model_id: Optional[str] = None, limit: int = 20,
     return out
 
 
+@app.get("/api/runs/count")
+def count_runs(model_id: Optional[str] = None, include_tests: bool = False,
+               source: str = "all", q: Optional[str] = None):
+    con = get_db()
+    where, args = _runs_where(model_id, include_tests, source, q)
+    n = con.execute(f"SELECT COUNT(*) FROM fact_scenario_run r{where}", args).fetchone()[0]
+    con.close()
+    return {"total": n}
+
+
 # ─── GET /api/models ─────────────────────────────────────────
 @app.get("/api/models")
 def model_catalog():
     con = get_db()
     rows = con.execute("""
-        SELECT model_id, name, purpose, model_group, classification,
-               assumptions, limitations, method, version
-        FROM model_catalog ORDER BY model_id""").fetchall()
+        SELECT c.model_id, c.name, c.purpose, c.model_group, c.classification,
+               c.assumptions, c.limitations, c.method, c.version,
+               COUNT(r.run_id), MAX(r.run_at),
+               c.how_it_works, c.plain_assumptions, c.plain_limits
+        FROM model_catalog c LEFT JOIN fact_scenario_run r USING (model_id)
+        GROUP BY ALL ORDER BY c.model_id""").fetchall()
     con.close()
     return [
         {"model_id": r[0], "name": r[1], "purpose": r[2],
          "model_group": r[3], "classification": r[4],
          "assumptions": r[5], "limitations": r[6],
-         "method": r[7], "version": r[8]}
+         "method": r[7], "version": r[8],
+         "runs": r[9], "last_run": r[10].isoformat() if r[10] else None,
+         "how_it_works": json.loads(r[11]) if r[11] else [],
+         "plain_assumptions": json.loads(r[12]) if r[12] else [],
+         "plain_limits": r[13] or ""}
         for r in rows]
 
 

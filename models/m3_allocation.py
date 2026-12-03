@@ -4,7 +4,7 @@ M3 -- allocation by mixed-integer linear programming (static, certainty).
 max  sum_{d,t} r_{d,t} y_{d,t} + sum_g R_g z_g
 s.t. y_{d,t} + sum_{g on (d,t)} u_g z_g <= K_t          (per night x type)
      sum_t y_{d,t} + sum_{g on d} u_g z_g <= C           (per night, hotel level)
-     0 <= y_{d,t} <= D_hat_{d,t}                          (forecast demand bound)
+     0 <= y_{d,t} <= D_hat_d * q_{t,m(d)}                 (non-group demand bound)
      z_g in {0,1}
 
 Bid prices: the MILP is solved first for the accept/reject decision; the
@@ -51,18 +51,27 @@ def _transient_rates(con, hotel: str) -> dict:
 
 
 def _transient_shares(con, hotel: str) -> dict:
-    """Share of each room type among kept transient booking-nights."""
+    """q_{t,m}: non-group room-nights of room type t in month-of-year m, as a
+    share of ALL room-nights (every segment) in that month.
+
+    M1's forecast D_hat is the hotel's total rooms sold, groups included, while
+    the LP's y variables are non-group sales only (groups enter through the
+    offers). The non-group demand bound of type t on a night in month m is
+    therefore D_hat * q_{t,m}. Summed over types, q_{t,m} is that month's
+    non-group share, so the bounds can never exceed the forecast. The same
+    model window as M1's series (dim_date.InModelWindow) is used."""
     rows = con.execute("""
-        SELECT r.ReservedRoomType,
-               SUM(CASE WHEN s.MarketSegment <> 'Groups' THEN 1 ELSE 0 END)::DOUBLE / COUNT(*)
+        SELECT r.ReservedRoomType, d.Month,
+               SUM(CASE WHEN s.MarketSegment <> 'Groups' THEN 1 ELSE 0 END)::DOUBLE
+                   / SUM(COUNT(*)) OVER (PARTITION BY d.Month)
         FROM fact_room_night f
         JOIN dim_hotel h USING (HotelKey)
         JOIN dim_room_type r ON r.RoomTypeKey = f.ReservedRoomTypeKey
+        JOIN dim_date d USING (DateKey)
         JOIN dim_market_segment s USING (MarketSegmentKey)
-        WHERE h.HotelCode = ? AND f.IsCanceled = 0
-          AND f.DateKey <= 20170831
-        GROUP BY 1""", [hotel]).fetchall()
-    return {k: float(v) for k, v in rows}
+        WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND d.InModelWindow = 1
+        GROUP BY 1, 2""", [hotel]).fetchall()
+    return {(t, int(m)): float(v) for t, m, v in rows}
 
 
 def _forecast_per_night(con, hotel: str, dates) -> dict:
@@ -173,7 +182,7 @@ def run(con, params: dict) -> dict:
                 rhs=float(K[t]))
             prob += cap_type[(ds, t)]
             # forecast demand bound
-            dh = D_hat[ds] * shares.get(t, 0.0)
+            dh = D_hat[ds] * shares.get((t, d.month), 0.0)
             prob += y[(ds, t)] <= max(dh, 0.0)
 
     prob.solve(pulp.PULP_CBC_CMD(msg=0))
@@ -210,7 +219,7 @@ def run(con, params: dict) -> dict:
             con_t = pulp.LpConstraint(y2[(ds, t)] + used_t, sense=pulp.LpConstraintLE,
                                       name=f"capT_{d.strftime('%Y%m%d')}_{t}", rhs=float(K[t]))
             prob2 += con_t
-            dh = D_hat[ds] * shares.get(t, 0.0)
+            dh = D_hat[ds] * shares.get((t, d.month), 0.0)
             prob2 += y2[(ds, t)] <= max(dh, 0.0)
     prob2.solve(pulp.PULP_CBC_CMD(msg=0))
 
@@ -237,9 +246,39 @@ def run(con, params: dict) -> dict:
          "revenue": float(o["rooms"]) * int(o["nights"]) * float(o["rate"])}
         for i, o in enumerate(offers)]
 
+    # Lowest rate per offer: the rate at which the whole block just becomes
+    # worth taking, others unchanged (bisection on this offer's rate; the
+    # decision is monotone in it). None = the block cannot be taken at any rate.
+    if not params.get("_inner"):
+        def _takes(i: int, rate: float) -> bool:
+            trial = [dict(o) for o in offers]
+            trial[i]["rate"] = rate
+            res = run(con, {**params, "offers": trial, "_inner": True})
+            return i in res["accepted_ids"]
+        for i, row in enumerate(offer_results):
+            hi = max(400.0, 3.0 * float(offers[i]["rate"]))
+            if not _takes(i, hi):
+                row["min_rate"] = None
+                continue
+            lo = 0.0
+            for _ in range(9):
+                mid = (lo + hi) / 2
+                if _takes(i, mid):
+                    hi = mid
+                else:
+                    lo = mid
+            row["min_rate"] = round(hi, 2)
+
     # transient-rate fallbacks used in this run, visible instead of silent
+    # A fallback only matters when the rate can enter the answer: the type has
+    # non-group demand that month, or an offer of that type stays in the month.
+    offer_months = {
+        (o["room_type"], (pd.Timestamp(o["arrival"]) + pd.Timedelta(days=k)).month)
+        for o in offers for k in range(int(o["nights"]))}
     warnings = []
     for t, m in sorted(_rate_fallback_used):
+        if shares.get((t, m), 0.0) <= 0 and (t, m) not in offer_months:
+            continue
         month_name = pd.Timestamp(2000, m, 1).strftime("%B")
         warnings.append(
             f"No non-group rate for room type {t} in {month_name}; using the "

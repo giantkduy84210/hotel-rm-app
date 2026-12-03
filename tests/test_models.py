@@ -251,3 +251,41 @@ def test_registry_logs_runs(con):
 def test_registry_rejects_unknown_model(con):
     with pytest.raises(ValueError):
         mbms.run_model(con, "M9", {})
+
+
+def test_m2_breakeven_curve_matches_run(con):
+    """The read-only curve uses M2's own formula: each point equals the
+    breakeven_rate a full run returns for that group size."""
+    import models.m2_littlewood as m2
+    curve = m2.breakeven_curve(con, "H1", "2016-08-15", sizes=[10, 25])
+    for pt in curve["points"]:
+        res = m2.run(con, {"hotel": "H1", "arrival_date": "2016-08-15",
+                           "nights": 3, "rooms": pt["rooms"], "rate": 100.0})
+        assert pt["breakeven"] == pytest.approx(res["breakeven_rate"], abs=0.01)
+
+
+# ----------------------------------------------------------------------
+# M3 -- the non-group demand bound must not exceed M1's forecast
+# ----------------------------------------------------------------------
+@pytest.mark.parametrize("hotel", ["H1", "H2"])
+def test_m3_demand_bound_never_exceeds_forecast(con, hotel):
+    """q_{t,m} is room-nights of type t / ALL room-nights of the month, so
+    summed over types it is the month's non-group share: at most 1, and below 1
+    wherever groups stay. A sum above 1 would let the LP sell more non-group
+    rooms than the forecast total (the earlier per-type ratio summed to ~8)."""
+    from models import m3_allocation as m3
+
+    q = m3._transient_shares(con, hotel)
+    for month in range(1, 13):
+        total = sum(v for (_, m), v in q.items() if m == month)
+        assert 0.5 < total <= 1.0 + 1e-9, (hotel, month, total)
+
+
+def test_m3_sold_rooms_follow_the_forecast(con):
+    """A quiet January week must not be priced as a full house."""
+    res = mbms.run_model(con, "M3", {
+        "hotel": "H1", "start_date": "2017-01-09", "end_date": "2017-01-14",
+        "offers": [{"arrival": "2017-01-09", "nights": 2, "rooms": 20,
+                    "room_type": "A", "rate": 30}]}, scenario_name="test")
+    assert res["accepted_ids"] == [0]       # empty rooms: any positive rate pays
+    assert res["bid_prices"] == []
