@@ -238,9 +238,13 @@ def run(con, params: dict) -> dict:
         for i, o in enumerate(offers)]
 
     # transient-rate fallbacks used in this run, visible instead of silent
-    warnings = [f"no stored transient rate for room type {t} in month {m} -- "
-                f"priced at the month average EUR {rate_cache[(t, m)]:.2f}"
-                for t, m in sorted(_rate_fallback_used)]
+    warnings = []
+    for t, m in sorted(_rate_fallback_used):
+        month_name = pd.Timestamp(2000, m, 1).strftime("%B")
+        warnings.append(
+            f"No non-group rate for room type {t} in {month_name}; using the "
+            f"{month_name} average (EUR {rate_cache[(t, m)]:.2f})."
+        )
 
     return {
         "model_id": "M3",
