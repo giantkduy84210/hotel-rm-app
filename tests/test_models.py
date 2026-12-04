@@ -44,6 +44,8 @@ def test_m2_run_via_registry(con):
     delta_expected = (70.0 * 10 + 100.0 * e_min_cg - 100.0 * e_min_c) * 3
     assert res["delta_revenue"] == pytest.approx(delta_expected, abs=1.0)
     assert res["accept"] == (delta_expected >= 0)
+    # the block's rooms refusing would re-sell to transients, per night
+    assert res["displaced_rooms"] == pytest.approx(e_min_c - e_min_cg, abs=0.1)
     # breakeven rate must reproduce Delta = 0 when used as p_L
     p_star = 100 * (e_min_c - e_min_cg) / 10
     assert res["breakeven_rate"] == pytest.approx(p_star, abs=0.05)

@@ -163,6 +163,9 @@ def run(con, params: dict) -> dict:
     # expected-revenue comparison: accept vs reject, per night D_H ~ N(mu, sigma^2)
     e_min_c = expected_min_classic(mu, sigma, C)          # reject: sell to transients up to C
     e_min_cg = expected_min_classic(mu, sigma, C - G)     # accept: transients get C - G
+    # the block's rooms that refusing would re-sell to transients, per night
+    # (x p_H and x nights this is the revenue "if we refuse")
+    displaced_rooms = e_min_c - e_min_cg
     delta_per_night = p_L * G + p_H * e_min_cg - p_H * e_min_c
     delta_total = delta_per_night * nights
 
@@ -188,6 +191,7 @@ def run(con, params: dict) -> dict:
         "unprotected_capacity": round(unprotected, 1),
         "accept": bool(accept),
         "delta_revenue": round(delta_total, 0),
+        "displaced_rooms": round(displaced_rooms, 1),
         "breakeven_rate": round(p_L_star, 2),
         "transient_share": round(defaults["transient_share"], 3),
         "month": defaults["month"],
