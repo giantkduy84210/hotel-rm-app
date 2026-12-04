@@ -160,8 +160,8 @@ CATALOG = [
             "required": ["model_id", "hotel", "arrival_date", "nights", "rooms",
                          "p_L", "p_H", "mu", "sigma", "capacity", "y_star",
                          "unprotected_capacity", "accept", "delta_revenue",
-                         "breakeven_rate", "transient_share", "month",
-                         "month_name", "headline_kpi", "warnings"],
+                         "displaced_rooms", "breakeven_rate", "transient_share",
+                         "month", "month_name", "headline_kpi", "warnings"],
         },
         "assumptions": {
             "A1": "discounted (group) demand arrives before full-fare demand (checkable: group lead times are longer)",
