@@ -75,10 +75,18 @@ def _transient_shares(con, hotel: str) -> dict:
 
 
 def _forecast_per_night(con, hotel: str, dates) -> dict:
-    """D_hat_d: M1's forecast for each night of the window."""
+    """D_hat_d: M1's forecast for each night of the window, with the hotel's
+    winning forecasting method (the same one the Forecast screen and M2 use)."""
+    method = m1.winning_forecaster(con, hotel)["forecast"]
     series = m1.read_series(con, hotel)
-    cutoff = series.index[series.index < np.datetime64(dates[0])][-1]
-    fc = m1.forecast_hw(series[:cutoff], len(dates))
+    first = np.datetime64(dates[0])
+    if first > series.index[-1]:
+        # a future week: forecast forward from the last recorded night
+        horizon = int((first - series.index[-1]) / np.timedelta64(1, "D")) + len(dates) - 1
+        fc = method(series, horizon)[-len(dates):]
+    else:
+        cutoff = series.index[series.index < first][-1]
+        fc = method(series[:cutoff], len(dates))
     return {d.strftime("%Y-%m-%d"): float(v) for d, v in zip(dates, fc)}
 
 

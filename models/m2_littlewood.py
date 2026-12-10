@@ -21,9 +21,6 @@ import models.m1_forecast as m1
 HOTEL_KEY = {"H1": 1, "H2": 2}
 
 
-_SIGMA_CACHE: dict = {}   # hotel -> {"sigma": float, "source": "backtest" | "fallback"}
-
-
 def transient_inputs(con, hotel: str, date: str) -> dict:
     """Default p_H (non-group rate) and per-night mu, sigma from M1.
 
@@ -32,9 +29,10 @@ def transient_inputs(con, hotel: str, date: str) -> dict:
     that same month, pooled over the canonical window (the same definition
     the interface shows for the month's non-group rate).
     mu  = M1's forecast for the night (hotel-level) x non-group booking share
-    sigma = the pooled std of M1's forecast errors (rolling backtest), used
-            unscaled as a conservative hotel-level error -- it is NOT
-            multiplied by the non-group share.
+    sigma = the pooled std of the forecast errors of the hotel's WINNING
+            method (rolling backtest), used unscaled as a conservative
+            hotel-level error -- it is NOT multiplied by the non-group share.
+    The forecast itself uses the same winning method (D8).
     """
     month = int(pd.Timestamp(date).month)
     month_name = pd.Timestamp(date).strftime("%B")
@@ -63,6 +61,9 @@ def transient_inputs(con, hotel: str, date: str) -> dict:
     if p_H is None:
         raise ValueError(f"no kept bookings arriving in month {month} at {hotel}")
 
+    # the hotel's winning forecasting method (stored backtest), with the
+    # pooled error of that same method -- one method end to end (D8)
+    fc = m1.winning_forecaster(con, hotel)
     series = m1.read_series(con, hotel)
     arrival_ts = np.datetime64(date)
     last_obs = series.index[-1]
@@ -75,35 +76,14 @@ def transient_inputs(con, hotel: str, date: str) -> dict:
                 "The arrival date is more than 120 nights after the last "
                 f"recorded night ({str(last_obs)[:10]}), outside M1's forecast "
                 "horizon.")
-        baseline = float(m1.forecast_hw(series, horizon)[-1])
+        baseline = float(fc["forecast"](series, horizon)[-1])
     else:
         cutoff = series.index[series.index < arrival_ts][-1]
-        baseline = float(m1.forecast_hw(series[:cutoff], 1)[0])
+        baseline = float(fc["forecast"](series[:cutoff], 1)[0])
     mu = baseline * transient_share
-
-    # cached: reuse sigma from the stored backtest (model_catalog.metrics)
-    # instead of re-running a full backtest on every M2 call.
-    if hotel not in _SIGMA_CACHE:
-        try:
-            import json as _json
-            raw = con.execute(
-                "SELECT metrics FROM model_catalog WHERE model_id = 'M1'").fetchone()[0]
-            if raw:
-                m = _json.loads(raw)
-                hw_row = next((r for r in m.get(hotel, {}).get("metrics", [])
-                               if r["method"] == "holt_winters"), None)
-                if hw_row:
-                    _SIGMA_CACHE[hotel] = {"sigma": hw_row["sigma_pooled"],
-                                           "source": "backtest"}
-                else:
-                    _SIGMA_CACHE[hotel] = {"sigma": 26.0, "source": "fallback"}
-            else:
-                _SIGMA_CACHE[hotel] = {"sigma": 26.0, "source": "fallback"}
-        except Exception:
-            _SIGMA_CACHE[hotel] = {"sigma": 26.0, "source": "fallback"}
-    sigma = _SIGMA_CACHE[hotel]
-    return {"p_H": float(p_H), "mu": mu, "sigma": float(sigma["sigma"]),
-            "sigma_source": sigma["source"], "month": month,
+    return {"p_H": float(p_H), "mu": mu, "sigma": float(fc["sigma"]),
+            "sigma_source": fc["source"], "forecast_method": fc["method"],
+            "forecast_warning": fc["warning"], "month": month,
             "month_name": month_name, "transient_share": float(transient_share)}
 
 
@@ -197,10 +177,7 @@ def run(con, params: dict) -> dict:
         "month": defaults["month"],
         "month_name": defaults["month_name"],
         "headline_kpi": round(delta_total, 0),
-        "warnings": [] if defaults["sigma_source"] == "backtest" else [
-            "no stored M1 backtest found -- demand uncertainty (sigma) fell "
-            f"back to the hard-coded {defaults['sigma']:.1f} rooms instead of "
-            "the backtest's pooled error (run experiments/backtest_m1.py)"],
+        "warnings": [w for w in [defaults["forecast_warning"]] if w],
     }
 
 

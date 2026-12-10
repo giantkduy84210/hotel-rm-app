@@ -116,6 +116,38 @@ def best_method(con, hotel: str) -> tuple[str, str | None]:
         "(run experiments/backtest_m1.py to store one)")
 
 
+FALLBACK_SIGMA = 26.0   # rooms; used only when no backtest is stored (warned)
+
+
+def winning_forecaster(con, hotel: str) -> dict:
+    """The forecasting method every downstream model must use for this hotel:
+    the stored backtest winner, with the pooled error of THAT method.
+
+    Returns {"method", "forecast" (callable train, horizon -> array),
+    "sigma", "source" ("backtest" | "fallback"), "warning" (str | None)}.
+    One method end to end: the Forecast screen, M2 and M3 agree (D8)."""
+    method, warning = best_method(con, hotel)
+    sigma, source = None, "backtest"
+    try:
+        import json as _json
+        raw = con.execute(
+            "SELECT metrics FROM model_catalog WHERE model_id = 'M1'").fetchone()
+        stored = _json.loads(raw[0]) if raw and raw[0] else {}
+        row = next((r for r in stored.get(hotel, {}).get("metrics", [])
+                    if r["method"] == method), None)
+        if row:
+            sigma = float(row["sigma_pooled"])
+    except Exception:
+        pass
+    if sigma is None:
+        sigma, source = FALLBACK_SIGMA, "fallback"
+        warning = warning or (
+            f"no stored forecast error for {hotel} -- used {FALLBACK_SIGMA:.0f} rooms "
+            "(run experiments/backtest_m1.py to store one)")
+    return {"method": method, "forecast": METHODS[method], "sigma": sigma,
+            "source": source, "warning": warning}
+
+
 def backtest(con, hotel: str, horizon: int = 28, n_cutoffs: int = 12,
              methods: tuple[str, ...] | None = None) -> dict:
     """Rolling monthly cut-offs: at each, train on data up to the cut-off,

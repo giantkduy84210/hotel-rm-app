@@ -653,6 +653,7 @@ def m2_defaults(hotel: str, date: str):
         "mu": round(d["mu"], 1),
         "sigma": round(d["sigma"], 1),
         "sigma_source": d["sigma_source"],
+        "forecast_method": d["forecast_method"],
         "transient_share": round(d["transient_share"], 3),
         "month": d["month"],
         "month_name": d["month_name"],
