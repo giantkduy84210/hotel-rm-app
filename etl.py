@@ -942,11 +942,18 @@ def _restore_mbms(con: duckdb.DuckDBPyConnection, prev: Path | None) -> None:
             WHERE database_name = 'prevdb' AND table_name = 'fact_scenario_run'""").fetchone()[0]
         n = 0
         if has_runs:
-            con.execute("""
-                INSERT INTO fact_scenario_run
-                (run_id, model_id, scenario_name, params, result, headline_kpi, run_at)
-                SELECT run_id, model_id, scenario_name, params, result, headline_kpi, run_at
-                FROM prevdb.fact_scenario_run""")
+            # copy every column the previous file has (older files lack
+            # model_version / duration_ms; those stay NULL)
+            prev_cols = {r[0] for r in con.execute("""
+                SELECT column_name FROM duckdb_columns()
+                WHERE database_name = 'prevdb' AND table_name = 'fact_scenario_run'""").fetchall()}
+            cols = [c for c in ("run_id", "model_id", "scenario_name", "params", "result",
+                                "headline_kpi", "run_at", "model_version", "duration_ms")
+                    if c in prev_cols]
+            col_list = ", ".join(cols)
+            con.execute(f"""
+                INSERT INTO fact_scenario_run ({col_list})
+                SELECT {col_list} FROM prevdb.fact_scenario_run""")
             n = con.execute("SELECT COUNT(*) FROM fact_scenario_run").fetchone()[0]
         has_cat = con.execute("""
             SELECT COUNT(*) FROM duckdb_tables()

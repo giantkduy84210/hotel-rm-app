@@ -48,15 +48,15 @@ PLAIN = {
     },
     "M2": {
         "how": [
-            "Estimates how many rooms regular guests will take that night, and how uncertain that is.",
-            "Works out what holding the rooms would earn, compared with what the group would pay.",
-            "Says accept if the group earns more, and gives the lowest rate at which it would.",
+            "Looks at each night of the stay: how many rooms regular guests are expected to book, and what they usually pay that month.",
+            "Counts the regular guests the group would push out on each night, and the money they would have brought.",
+            "Gives the lowest rate worth quoting, the biggest discount from the regular rate, and, at the rate the group asks for, the most rooms worth giving.",
         ],
         "assumes": [
-            "Groups book earlier than regular guests (the data shows longer lead times).",
-            "Regular demand varies around the forecast in a bell-shaped way.",
+            "Groups that book early often end up using fewer rooms; the share they really use is taken from past groups at this hotel.",
+            "Rooms the group gives back are sold to regular guests if there is demand.",
         ],
-        "limits": "One request at a time, for one hotel. Several groups competing for the same week are handled by Allocation.",
+        "limits": "The rate is negotiated by people: the screen gives numbers to negotiate with, not a yes or no. Food, meeting rooms and service costs count only if you enter them.",
     },
     "M3": {
         "how": [
@@ -95,6 +95,16 @@ PLAIN = {
         "limits": "Ignores the economy and competitor prices, since the data has neither. If the target is out of reach, it says so.",
     },
 }
+
+# Model version history: one row per released version, real changes only.
+VERSION_HISTORY = [
+    ("M1", "1.0", "2026-11-05", "First release: Holt-Winters, same-night-last-week and same-night-last-year forecasts; the backtest winner is used."),
+    ("M2", "1.0", "2026-11-05", "First release: accept or reject one group from the first night's forecast; the group uses every room."),
+    ("M2", "1.1", "2026-12-11", "Group quote: every night of the stay counted separately; the share of the block groups really use; rooms given back resold; floor rate, maximum discount, decisive night and maximum rooms at the asking rate instead of accept or reject; optional extra spend and service cost; the hotel's winning forecast."),
+    ("M3", "1.0", "2026-11-05", "First release: best mix of group offers and regular guests for one week."),
+    ("M4", "1.0", "2026-11-05", "First release: how many bookings to take for one night."),
+    ("M5", "1.0", "2026-11-05", "First release: the room rate that reaches a revenue target."),
+]
 
 CATALOG = [
     {
@@ -135,23 +145,26 @@ CATALOG = [
     },
     {
         "model_id": "M2",
-        "name": "Littlewood Group Decision",
-        "purpose": "A group offers rooms at a discount -- accept or reject?",
+        "name": "Group Quote",
+        "purpose": "A group asks for rooms -- what is the lowest rate worth quoting, and how many rooms can it have at the rate it offers?",
         "model_group": "optimisation via analytic formula",
         "classification": "static; risk; tactical",
         "variables": {
-            "decision": "accept/reject the fixed-size group via the expected-revenue comparison Delta >= 0 (the Littlewood protection level y* retained as class-level context)",
-            "uncontrollable_random": "D_H ~ N(mu, sigma^2) transient demand; y_hat = M1's forecast (observed before the decision)",
-            "uncontrollable_parameter": "p_L, p_H rates; C capacity; G rooms, n nights",
-            "intermediate": "X = min(D_H, y); E[X] via normal-loss",
-            "result": "Delta = expected-revenue difference; accept/reject; breakeven group rate",
+            "decision": "the rate to quote (floor) and, at an asking rate, the block size g <= G whose expected net revenue is non-negative",
+            "uncontrollable_random": "D_d ~ N(mu_d, sigma^2) transient demand of each night d; the share a of the block the group really uses",
+            "uncontrollable_parameter": "p_d transient rate of night d's month; C capacity; G rooms; n nights; extra spend and service cost per room-night",
+            "intermediate": "u = G*a rooms used; lost_d = E[min(D_d,C)] - E[min(D_d,C-u)] via normal-loss",
+            "result": "floor rate, maximum discount, decisive night, maximum rooms at the asking rate, per-night detail",
         },
         "params_schema": {
             "hotel": {"type": "str", "values": ["H1", "H2"], "required": True},
             "arrival_date": {"type": "date", "required": True},
             "nights": {"type": "int", "min": 1, "max": 30, "required": True},
             "rooms": {"type": "int", "min": 1, "max": 226, "required": True},
-            "rate": {"type": "float", "min": 1, "max": 1000, "required": True},
+            "rate": {"type": "float", "min": 1, "max": 1000, "default": None},
+            "extra_spend": {"type": "float", "min": 0, "max": 1000, "default": 0},
+            "service_cost": {"type": "float", "min": 0, "max": 1000, "default": 0},
+            "pickup_override": {"type": "float", "min": 0.01, "max": 1, "default": None},
             "mu": {"type": "float", "min": 0, "default": None},
             "sigma": {"type": "float", "min": 0.01, "default": None},
             "p_H": {"type": "float", "min": 1, "max": 1000, "default": None},
@@ -159,18 +172,23 @@ CATALOG = [
         "result_schema": {
             "required": ["model_id", "hotel", "arrival_date", "nights", "rooms",
                          "p_L", "p_H", "mu", "sigma", "capacity", "y_star",
-                         "unprotected_capacity", "accept", "delta_revenue",
-                         "displaced_rooms", "breakeven_rate", "transient_share",
+                         "floor_rate", "breakeven_rate", "reference_rate",
+                         "max_discount_pct", "decisive_night", "quiet_stay",
+                         "max_rooms_at_rate", "all_rooms_fit", "delta_revenue",
+                         "displaced_rooms", "expected_rooms_used", "pickup_share",
+                         "pickup_basis", "extra_spend", "service_cost",
+                         "nights_detail", "forecast_method", "transient_share",
                          "month", "month_name", "headline_kpi", "warnings"],
         },
         "assumptions": {
-            "A1": "discounted (group) demand arrives before full-fare demand (checkable: group lead times are longer)",
-            "A2": "D_H normal; E[min(D,x)] via the normal-loss function",
+            "A1": "each night's transient demand is normal around the winning M1 forecast, with that method's pooled backtest error",
+            "A2": "the group uses the share of its block that past group bookings still on the books that many days ahead finally used (Groups segment, same hotel)",
+            "A3": "rooms the group gives back are resold to transient demand as it allows (only the used rooms displace)",
         },
-        "limitations": "two-class, single-property; one request at a time (M3 handles the competing week)",
-        "method": "operating rule: exact expected-revenue comparison Delta >= 0 via the normal-loss function; Littlewood protection y* = mu + sigma*Phi^-1(1 - p_L/p_H) retained as class-level context; scipy.stats.norm",
+        "limitations": "single property; one request at a time (M3 handles the competing week); no model of the group's acceptance of a rate; ancillary revenue and service cost only when entered",
+        "method": "per-night displacement: floor = sum_d p_d (E[min(D_d,C)] - E[min(D_d,C-Ga)]) / (G a n) + cost - extra via the normal-loss function; maximum block by scan of the concave net revenue; Littlewood y* kept for analysts; scipy.stats.norm",
         "module_path": "models.m2_littlewood",
-        "version": "1.0",
+        "version": "1.1",
     },
     {
         "model_id": "M3",
@@ -341,6 +359,16 @@ def init_mbms(con: duckdb.DuckDBPyConnection) -> None:
             model_version VARCHAR,   -- model_catalog.version of the code that ran
             duration_ms   DOUBLE     -- wall-clock duration of the model call
         )""")
+    con.execute("""
+        CREATE TABLE IF NOT EXISTS model_version_history (
+            model_id   VARCHAR,
+            version    VARCHAR,
+            released   DATE,
+            change     VARCHAR,
+            PRIMARY KEY (model_id, version)
+        )""")
+    for row in VERSION_HISTORY:
+        con.execute("INSERT OR REPLACE INTO model_version_history VALUES (?,?,?,?)", list(row))
     # migrate an existing warehouse in place (no rebuild required)
     _add_column_if_missing(con, "model_catalog", "result_schema", "VARCHAR")
     for col in ("how_it_works", "plain_assumptions", "plain_limits"):

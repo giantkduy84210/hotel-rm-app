@@ -657,19 +657,21 @@ def m2_defaults(hotel: str, date: str):
         "transient_share": round(d["transient_share"], 3),
         "month": d["month"],
         "month_name": d["month_name"],
+        "min_arrival_date": (m2.SIM_TODAY + pd.Timedelta(days=1)).strftime("%Y-%m-%d"),
         "max_arrival_date": max_arrival,
     }
 
 
 # ─── GET /api/m2/curve/{hotel} ───────────────────────────────
 @app.get("/api/m2/curve/{hotel}")
-def m2_curve(hotel: str, date: str, p_H: Optional[float] = None):
-    """Breakeven group rate by group size for an arrival date (read-only,
-    not logged). Delegates to M2's own breakeven_curve()."""
+def m2_curve(hotel: str, date: str, p_H: Optional[float] = None, nights: int = 1):
+    """Quote floor by group size for an arrival date (read-only, not logged).
+    Delegates to M2's own breakeven_curve(), so every point is the floor the
+    model itself would quote for that size (same nights, same pickup)."""
     con = get_db()
     require_hotel(con, hotel)
     try:
-        return m2.breakeven_curve(con, hotel, date, p_H=p_H)
+        return m2.breakeven_curve(con, hotel, date, p_H=p_H, nights=nights)
     except (ValueError, IndexError) as e:
         raise HTTPException(422, str(e))
     finally:
@@ -872,6 +874,20 @@ def count_runs(model_id: Optional[str] = None, include_tests: bool = False,
 
 
 # ─── GET /api/models ─────────────────────────────────────────
+@app.get("/api/models/history")
+def model_version_history():
+    """Every released model version and what changed (real releases only)."""
+    con = get_db()
+    try:
+        rows = con.execute("""
+            SELECT model_id, version, CAST(released AS VARCHAR), change
+            FROM model_version_history ORDER BY model_id, version""").fetchall()
+    finally:
+        con.close()
+    return {"rows": [{"model_id": r[0], "version": r[1], "released": r[2],
+                      "change": r[3]} for r in rows]}
+
+
 @app.get("/api/models")
 def model_catalog():
     con = get_db()

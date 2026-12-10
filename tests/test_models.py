@@ -29,42 +29,106 @@ def test_m2_normal_loss_at_mean():
     assert expected_min_classic(100, 30, 100) == pytest.approx(100 - 30 * stats.norm.pdf(0), abs=1e-9)
 
 
+def _floor_by_hand(mu, sigma, C, p_H, used):
+    """One night's floor recomputed from first principles (normal-loss)."""
+    def emin(x):
+        z = (x - mu) / sigma
+        return mu - sigma * (stats.norm.pdf(z) - z * stats.norm.sf(z))
+    return p_H * (emin(C) - emin(C - used)) / used
+
+
 def test_m2_run_via_registry(con):
+    """Fixed demand on every night: the floor is the per-night displacement
+    over the rooms the group really uses; the y* of the asking rate is kept."""
     res = mbms.run_model(con, "M2", {
-        "hotel": "H2", "arrival_date": "2017-08-11", "nights": 3, "rooms": 10,
-        "rate": 70.0, "p_H": 100.0, "mu": 80.0, "sigma": 20.0}, scenario_name="test")
-    # y* = 80 + 20 * Phi^-1(1 - 0.7) = 80 + 20 * Phi^-1(0.3)
-    y_expected = 80 + 20 * stats.norm.ppf(0.3)
-    assert res["y_star"] == pytest.approx(y_expected, abs=0.15)
+        "hotel": "H2", "arrival_date": "2017-09-15", "nights": 3, "rooms": 10,
+        "rate": 70.0, "p_H": 100.0, "mu": 80.0, "sigma": 20.0,
+        "pickup_override": 0.8}, scenario_name="test")
     C = res["capacity"]
-    # the verdict is the exact expected-revenue comparison (Delta >= 0),
-    # with y* retained as class-level context only
-    e_min_c = expected_min_classic(80, 20, C)
-    e_min_cg = expected_min_classic(80, 20, C - 10)
-    delta_expected = (70.0 * 10 + 100.0 * e_min_cg - 100.0 * e_min_c) * 3
-    assert res["delta_revenue"] == pytest.approx(delta_expected, abs=1.0)
-    assert res["accept"] == (delta_expected >= 0)
-    # the block's rooms refusing would re-sell to transients, per night
-    assert res["displaced_rooms"] == pytest.approx(e_min_c - e_min_cg, abs=0.1)
-    # breakeven rate must reproduce Delta = 0 when used as p_L
-    p_star = 100 * (e_min_c - e_min_cg) / 10
-    assert res["breakeven_rate"] == pytest.approx(p_star, abs=0.05)
+    assert res["floor_rate"] == pytest.approx(_floor_by_hand(80, 20, C, 100, 8), abs=0.01)
+    assert res["expected_rooms_used"] == pytest.approx(8.0)
+    assert res["y_star"] == pytest.approx(80 + 20 * stats.norm.ppf(0.3), abs=0.15)
+    assert "accept" not in res                      # numbers, not a verdict (D1)
 
 
-def test_m2_verdict_tracks_delta_not_threshold(con):
-    """A large block below the class threshold can still be worth taking:
-    the verdict follows Delta (the exact comparison), not G <= C - y*."""
-    # H1 August night: mu ~180 against capacity 187 means 25 rooms exceed
-    # the unprotected remainder, yet the block's expected value is positive
+def test_m2_old_case_reproduced(con):
+    """Options off, one night, full use: the version 1.0 answer (113.56)."""
     res = mbms.run_model(con, "M2", {
-        "hotel": "H1", "arrival_date": "2017-08-11", "nights": 3, "rooms": 25,
-        "rate": 102.50, "p_H": 146.43, "mu": 180.25, "sigma": 26.36},
-        scenario_name="test")
-    assert res["rooms"] > res["unprotected_capacity"]   # outside the threshold
-    assert res["delta_revenue"] > 0
-    assert res["accept"] is True                        # Delta decides
-    # breakeven is consistent with the verdict: entered rate above breakeven
-    assert res["p_L"] > res["breakeven_rate"]
+        "hotel": "H1", "arrival_date": "2016-08-15", "nights": 1, "rooms": 25,
+        "rate": 100.0, "pickup_override": 1.0}, scenario_name="test")
+    assert res["floor_rate"] == pytest.approx(113.56, abs=0.01)
+    assert res["max_rooms_at_rate"] == 13
+
+
+def test_m2_every_night_counts(con):
+    """Three nights, full use: each night has its own floor; the quote is
+    their average and the last (busiest) night decides."""
+    res = mbms.run_model(con, "M2", {
+        "hotel": "H1", "arrival_date": "2016-08-15", "nights": 3, "rooms": 25,
+        "rate": 100.0, "pickup_override": 1.0}, scenario_name="test")
+    floors = [n["floor"] for n in res["nights_detail"]]
+    assert floors == pytest.approx([113.56, 120.00, 125.46], abs=0.01)
+    assert res["floor_rate"] == pytest.approx(sum(floors) / 3, abs=0.01)
+    assert res["decisive_night"] == "2016-08-17"
+    assert res["max_rooms_at_rate"] == 8
+    # independent recomputation of every night
+    C, s = res["capacity"], res["sigma"]
+    for n in res["nights_detail"]:
+        assert n["floor"] == pytest.approx(
+            _floor_by_hand(n["forecast_rooms"], s, C, n["individual_rate"], 25), abs=0.1)
+
+
+def test_m2_max_rooms_is_the_largest_that_pays(con):
+    res = mbms.run_model(con, "M2", {
+        "hotel": "H1", "arrival_date": "2016-08-15", "nights": 3, "rooms": 25,
+        "rate": 100.0, "pickup_override": 1.0}, scenario_name="test")
+    g = res["max_rooms_at_rate"]
+    at = lambda k: mbms.run_model(con, "M2", {
+        "hotel": "H1", "arrival_date": "2016-08-15", "nights": 3, "rooms": k,
+        "rate": 100.0, "pickup_override": 1.0}, scenario_name="test")
+    assert at(g)["delta_revenue"] >= 0 and at(g + 1)["delta_revenue"] < 0
+
+
+def test_m2_extra_spend_and_cost_shift_the_floor(con):
+    base = {"hotel": "H1", "arrival_date": "2017-09-11", "nights": 3, "rooms": 20}
+    f0 = mbms.run_model(con, "M2", base, scenario_name="test")["floor_rate"]
+    f1 = mbms.run_model(con, "M2", {**base, "service_cost": 12.0}, scenario_name="test")["floor_rate"]
+    assert f1 == pytest.approx(f0 + 12.0, abs=0.02)
+    f2 = mbms.run_model(con, "M2", {**base, "extra_spend": 5.0}, scenario_name="test")["floor_rate"]
+    assert f2 == pytest.approx(max(0.0, f0 - 5.0), abs=0.02)
+
+
+def test_m2_pickup_from_group_history(con):
+    """A future stay uses the share of group bookings that arrived, measured
+    by hand here from the bookings (H1, 39 days ahead)."""
+    res = mbms.run_model(con, "M2", {"hotel": "H1", "arrival_date": "2017-10-09",
+                                     "nights": 4, "rooms": 15, "rate": 60.0},
+                         scenario_name="test")
+    on_books, arrived = con.execute("""
+        SELECT COUNT(*), SUM(1 - b.IsCanceled) FROM v_booking b
+        JOIN dim_hotel h USING (HotelKey) JOIN dim_market_segment s USING (MarketSegmentKey)
+        JOIN dim_date ad ON ad.DateKey = b.ArrivalDateKey
+        WHERE h.HotelCode = 'H1' AND s.MarketSegment = 'Groups' AND ad.InModelWindow = 1
+          AND b.LeadTime >= 39
+          AND (b.IsCanceled = 0 OR date_diff('day', b.CancelDate, ad.Date) < 39)""").fetchone()
+    assert res["pickup_share"] == pytest.approx(arrived / on_books, abs=1e-4)
+    assert res["expected_rooms_used"] == pytest.approx(15 * arrived / on_books, abs=0.05)
+    assert res["pickup_basis"]["days_ahead"] == 39
+
+
+def test_m2_quiet_stay(con):
+    """Rooms to spare on every night: no individual guest is pushed out."""
+    res = mbms.run_model(con, "M2", {
+        "hotel": "H1", "arrival_date": "2017-09-11", "nights": 2, "rooms": 5,
+        "rate": 40.0, "mu": 60.0}, scenario_name="test")
+    assert res["quiet_stay"] is True
+    assert res["floor_rate"] < 0.5 and res["all_rooms_fit"] is True
+
+
+def test_m2_quote_is_for_a_future_stay(con):
+    with pytest.raises(ValueError, match="after today"):
+        mbms.run_model(con, "M2", {"hotel": "H1", "arrival_date": "2017-08-20",
+                                   "nights": 2, "rooms": 10}, scenario_name="test")
 
 
 def test_m2_rejects_arrival_before_data_start(con):
@@ -77,11 +141,10 @@ def test_m2_rejects_arrival_before_data_start(con):
 
 def test_m2_rejects_bad_params(con):
     with pytest.raises(ValueError):
-        mbms.run_model(con, "M2", {"hotel": "H1", "arrival_date": "2017-08-01",
-                                   "nights": 3, "rooms": 10, "rate": 150.0, "p_H": 100.0,
-                                   "mu": 80, "sigma": 20})  # p_L >= p_H
-    with pytest.raises(ValueError):
         mbms.run_model(con, "M2", {"hotel": "H1"})  # missing required params
+    with pytest.raises(ValueError):
+        mbms.run_model(con, "M2", {"hotel": "H1", "arrival_date": "2017-09-10",
+                                   "nights": 2, "rooms": 300})   # bigger than the hotel
 
 
 # ----------------------------------------------------------------------
@@ -256,14 +319,14 @@ def test_registry_rejects_unknown_model(con):
 
 
 def test_m2_breakeven_curve_matches_run(con):
-    """The read-only curve uses M2's own formula: each point equals the
-    breakeven_rate a full run returns for that group size."""
+    """The read-only curve goes through M2's own quote: each point equals the
+    floor a full run returns for that group size (same nights, same pickup)."""
     import models.m2_littlewood as m2
-    curve = m2.breakeven_curve(con, "H1", "2016-08-15", sizes=[10, 25])
+    curve = m2.breakeven_curve(con, "H2", "2017-10-02", sizes=[10, 25], nights=3)
     for pt in curve["points"]:
-        res = m2.run(con, {"hotel": "H1", "arrival_date": "2016-08-15",
-                           "nights": 3, "rooms": pt["rooms"], "rate": 100.0})
-        assert pt["breakeven"] == pytest.approx(res["breakeven_rate"], abs=0.01)
+        res = m2.run(con, {"hotel": "H2", "arrival_date": "2017-10-02",
+                           "nights": 3, "rooms": pt["rooms"]})
+        assert pt["breakeven"] == pytest.approx(res["floor_rate"], abs=0.01)
 
 
 # ----------------------------------------------------------------------

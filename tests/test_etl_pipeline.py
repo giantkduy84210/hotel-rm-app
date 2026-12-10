@@ -125,3 +125,21 @@ def test_clean_run_publishes_and_keeps_rejected_rows(tmp_path):
     last = json.loads((db.parent / "etl_runs.jsonl").read_text().splitlines()[-1])
     assert last["status"] == "PASS" and last["gates_passed"] == 6 \
         and last["source_checks_passed"] == 3 and last["rows_rejected"] == 837
+
+
+def test_refresh_keeps_run_version_and_duration(tmp_path):
+    """A warehouse refresh copies the whole run log, including the model
+    version and duration of every run (they were once dropped)."""
+    import duckdb
+    import mbms
+    prev = tmp_path / "prev.duckdb"
+    p = duckdb.connect(str(prev))
+    mbms.init_mbms(p)
+    p.execute("""INSERT INTO fact_scenario_run (run_id, model_id, scenario_name, params,
+                 result, headline_kpi, run_at, model_version, duration_ms)
+                 VALUES (7, 'M2', 's', '{}', '{}', 1.0, now(), '1.0', 12.5)""")
+    p.close()
+    new = duckdb.connect(str(tmp_path / "new.duckdb"))
+    etl._restore_mbms(new, prev)
+    assert new.execute("""SELECT run_id, model_version, duration_ms
+                          FROM fact_scenario_run""").fetchall() == [(7, "1.0", 12.5)]

@@ -50,20 +50,39 @@ def test_golden_m1_h1_28d(con):
 # M2 -- Littlewood group decision (the published canonical request)
 # ----------------------------------------------------------------------
 def test_golden_m2_h1_canonical_request(con):
+    """The version 1.0 request replayed (full use, as 1.0 assumed): every
+    night now counts, so the floor rises from 113.56 to 119.67."""
     if "H1" not in stored_backtest(con):
         pytest.skip("no stored M1 backtest -- canonical M2 defaults are only "
                     "defined for the published configuration "
                     "(run experiments/backtest_m1.py)")
     res = mbms.run_model(con, "M2", {
         "hotel": "H1", "arrival_date": "2016-08-15", "nights": 3,
-        "rooms": 25, "rate": 100.0}, scenario_name="golden")
+        "rooms": 25, "rate": 100.0, "pickup_override": 1.0}, scenario_name="golden")
     assert res["month"] == 8 and res["month_name"] == "August"
-    assert res["accept"] is False
-    assert res["delta_revenue"] == pytest.approx(-1_017.0, abs=1.0)
-    assert res["breakeven_rate"] == pytest.approx(113.56, abs=0.01)
-    assert res["y_star"] == pytest.approx(180.1, abs=0.1)
+    assert res["floor_rate"] == pytest.approx(119.67, abs=0.01)
+    assert res["max_rooms_at_rate"] == 8
+    assert res["decisive_night"] == "2016-08-17"
+    assert res["delta_revenue"] == pytest.approx(-1_475.0, abs=1.0)
     assert res["p_H"] == pytest.approx(177.23, abs=0.01)
     assert res["warnings"] == []          # sigma came from the stored backtest
+
+
+GOLDEN_M2_NEW = {"floor": 1.63}
+
+
+def test_golden_m2_new_example(con):
+    """The new worked example (C11): H1, 15 rooms, 4 nights from 9 Oct 2017,
+    asking 60 EUR, quoted on 31 Aug 2017."""
+    if "H1" not in stored_backtest(con):
+        pytest.skip("no stored M1 backtest")
+    res = mbms.run_model(con, "M2", {
+        "hotel": "H1", "arrival_date": "2017-10-09", "nights": 4,
+        "rooms": 15, "rate": 60.0}, scenario_name="golden")
+    assert res["pickup_share"] == pytest.approx(0.7858, abs=1e-4)
+    assert res["floor_rate"] == pytest.approx(GOLDEN_M2_NEW["floor"], abs=0.01)
+    assert res["reference_rate"] == pytest.approx(67.12, abs=0.01)
+    assert res["max_rooms_at_rate"] == 15 and res["all_rooms_fit"] is True
 
 
 # ----------------------------------------------------------------------

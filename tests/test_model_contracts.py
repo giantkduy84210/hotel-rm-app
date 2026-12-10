@@ -43,7 +43,7 @@ def result_keys(con, model_id: str) -> set:
 # test_golden.py -- here we only care about shapes)
 SCENARIOS = {
     "M1": {"hotel": "H1", "horizon": 7},
-    "M2": {"hotel": "H2", "arrival_date": "2017-08-11", "nights": 3, "rooms": 10,
+    "M2": {"hotel": "H2", "arrival_date": "2017-09-15", "nights": 3, "rooms": 10,
            "rate": 70.0, "p_H": 100.0, "mu": 80.0, "sigma": 20.0},
     "M3": {"hotel": "H1", "start_date": "2017-08-07", "end_date": "2017-08-13",
            "offers": [{"arrival": "2017-08-08", "nights": 2, "rooms": 1,
@@ -341,3 +341,12 @@ def test_init_mbms_on_empty_database_creates_full_schema():
                 m["result_schema"] for m in mbms.CATALOG if m["model_id"] == model_id)
     finally:
         con.close()
+
+
+def test_version_history_covers_every_current_version(con):
+    """Each model's current version has a history row saying what changed."""
+    current = dict(con.execute("SELECT model_id, version FROM model_catalog").fetchall())
+    hist = {(m, v) for m, v in con.execute(
+        "SELECT model_id, version FROM model_version_history").fetchall()}
+    assert all((m, v) in hist for m, v in current.items())
+    assert current["M2"] == "1.1"

@@ -58,7 +58,8 @@ def test_m2_h2_uses_last_week_forecast(con, stored):
 
 def test_m2_h1_canonical_unchanged(con, stored):
     res = mbms.run_model(con, "M2", {"hotel": "H1", "arrival_date": "2016-08-15",
-                                     "nights": 3, "rooms": 25, "rate": 100.0},
+                                     "nights": 1, "rooms": 25, "rate": 100.0,
+                                     "pickup_override": 1.0},
                          scenario_name="test")
     assert res["breakeven_rate"] == pytest.approx(113.56, abs=0.01)
     assert res["sigma"] == pytest.approx(26.4, abs=0.05)
@@ -83,7 +84,7 @@ def test_fallback_is_announced(con):
         fc = m1.winning_forecaster(con, "H2")
         assert fc["method"] == "holt_winters" and fc["source"] == "fallback"
         assert fc["sigma"] == m1.FALLBACK_SIGMA and fc["warning"]
-        res = mbms.run_model(con, "M2", {"hotel": "H2", "arrival_date": "2017-08-11",
+        res = mbms.run_model(con, "M2", {"hotel": "H2", "arrival_date": "2017-09-11",
                                          "nights": 2, "rooms": 10, "rate": 60.0},
                              scenario_name="test")
         assert res["warnings"], "a fallback must never be silent"
