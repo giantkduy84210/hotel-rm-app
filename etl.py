@@ -3,9 +3,14 @@ ETL pipeline: Antonio et al. (2019) hotel booking demand -> DuckDB star schema.
 
 Implements Section 4.1 of the report:
   Extract   : read H1.csv / H2.csv (raw PMS extracts, comma-separated)
+  Source    : 3 checks on the raw files before anything else runs
+  checks      P1 files, columns and column types; P2 row counts per file;
+              P3 value domains (flags, years, months, days, statuses, dates)
   Profile   : source audit (row counts, missing values, window, cancellation
               identity, anomaly counts) recorded in the run summary
-  Clean     : 4 documented rules, each logging rows removed (cleaning_log.json)
+  Clean     : 4 documented rules, each logging rows removed (cleaning_log.json);
+              every removed row is kept with the rule that removed it
+              (table etl_rejected_row)
   Transform : 5 operations
               (1) date assembly        (year/month/day components -> arrival date,
                                          booking date = arrival - lead time)
@@ -13,17 +18,24 @@ Implements Section 4.1 of the report:
               (3) surrogate keys       (conformed dimensions get integer keys)
               (4) realised-revenue split (booked revenue vs realised revenue)
               (5) capacity estimation   (max rooms sold on any night after warm-up)
-  Load      : DuckDB warehouse (2 fact tables, 7 conformed dimensions)
+  Stage     : dimensions and facts are assembled in an in-memory DuckDB
+              staging area -- no warehouse file exists yet
+  Gates     : 6 quality assertions run on the staged data; if any fails the
+              pipeline stops, no warehouse file is written, the published
+              warehouse is left untouched, and the failure is logged
+  Load      : only after all gates pass: DuckDB warehouse file (2 fact
+              tables, 7 conformed dimensions, rejected-row table)
   Views     : v_booking, v_daily_hotel, v_kpi_monthly, v_kpi_month_of_year --
               the shared analytical layer the UI and the models both read
-  Gates     : 6 quality assertions; pipeline exits non-zero if any fails and
-              the previously published warehouse is left untouched
   Audit     : etl_run / dq_gate_result / cleaning_rule tables + etl_summary.json
-              + schema.sql, so every number in the report is traceable
+              + schema.sql, so every number in the report is traceable; every
+              run, passed or failed, appends one line to etl_runs.jsonl, and a
+              failed run also writes etl_failure.json (which check, observed,
+              expected)
 
-The build is atomic: the warehouse is assembled in a temporary file, gated,
-and only then moved over warehouse/hotel_rm.duckdb.  The MBMS tables
-(model_catalog, fact_scenario_run) are preserved across rebuilds -- a
+Order (Hoffer et al. fig. 9-2; Kimball & Ross ch. 19): extract -> source
+checks -> clean and conform in staging -> quality gates -> load.  The MBMS
+tables (model_catalog, fact_scenario_run) are preserved across rebuilds -- a
 warehouse refresh must not erase the run history.
 
 Usage:  python etl.py [--data-dir data/raw] [--db warehouse/hotel_rm.duckdb]
@@ -128,6 +140,24 @@ CLEANING_RULES = {
 TABLES = ["dim_date", "dim_hotel", "dim_room_type", "dim_market_segment",
           "dim_customer_type", "dim_deposit_type", "dim_channel",
           "fact_room_night", "fact_daily_occupancy"]
+# rows the cleaning rules removed, each with the rule that removed it
+REJECT_TABLE = "etl_rejected_row"
+
+# ---- source checks (P1-P3), run on the raw files before anything else ----
+SOURCE_FILES = {"H1": "H1.csv", "H2": "H2.csv"}
+# P2: the published release (Antonio et al. 2019) has exactly these rows
+EXPECTED_ROWS = {"H1": 40_060, "H2": 79_330}
+# P1: every column the pipeline reads, with the kind of values it must hold
+NUMERIC_COLUMNS = ["IsCanceled", "LeadTime", "ArrivalDateYear", "ArrivalDateDayOfMonth",
+                   "StaysInWeekendNights", "StaysInWeekNights", "Adults", "Babies", "ADR"]
+TEXT_COLUMNS = ["ArrivalDateMonth", "ReservationStatus", "ReservationStatusDate",
+                "MarketSegment", "ReservedRoomType", "CustomerType", "DepositType",
+                "DistributionChannel", "Country", "Agent", "Company"]
+# 'Children' is numeric but the City file writes missing values as the text NA
+REQUIRED_COLUMNS = NUMERIC_COLUMNS + ["Children"] + TEXT_COLUMNS
+MONTHS = ["January", "February", "March", "April", "May", "June", "July",
+          "August", "September", "October", "November", "December"]
+STATUSES = {"Check-Out", "Canceled", "No-Show"}
 VIEWS = ["v_booking", "v_daily_hotel", "v_kpi_monthly", "v_kpi_month_of_year"]
 
 VIEW_DDL = """
@@ -218,13 +248,96 @@ GROUP BY 1, 2;
 # ----------------------------------------------------------------------
 def extract(data_dir: Path) -> pd.DataFrame:
     frames = []
-    for code, fname in (("H1", "H1.csv"), ("H2", "H2.csv")):
+    for code, fname in SOURCE_FILES.items():
         df = pd.read_csv(data_dir / fname, dtype={"Agent": str, "Company": str})
         df["HotelCode"] = code
         frames.append(df)
     raw = pd.concat(frames, ignore_index=True)
     print(f"[extract] {len(raw):,} bookings read (H1 40,060 + H2 79,330 expected)")
     return raw
+
+
+def _check(name: str, passed: bool, observed, expected, detail: str = "") -> dict:
+    print(f"  {name}: {'PASS' if passed else 'FAIL'} (observed {observed} / expected {expected})")
+    return {"check": name, "passed": bool(passed), "observed": str(observed),
+            "expected": str(expected), "detail": detail}
+
+
+def check_source(data_dir: Path) -> tuple[pd.DataFrame | None, list]:
+    """P1-P3: verify the raw files before any cleaning or staging runs.
+
+    Returns (raw, checks). raw is None when P1 fails (the files cannot be read
+    into the expected shape); P2 and P3 are then not attempted."""
+    print("[source] checking the raw files (P1 files/columns/types, P2 rows, P3 values)")
+    checks = []
+
+    # P1 -- every file present, every column the pipeline reads present,
+    #       and numeric columns actually numeric
+    problems = []
+    frames = {}
+    for code, fname in SOURCE_FILES.items():
+        path = data_dir / fname
+        if not path.exists():
+            problems.append(f"{fname} missing")
+            continue
+        try:
+            df = pd.read_csv(path, dtype={"Agent": str, "Company": str})
+        except Exception as e:       # unreadable file
+            problems.append(f"{fname} unreadable ({e})")
+            continue
+        missing = [c for c in REQUIRED_COLUMNS if c not in df.columns]
+        if missing:
+            problems.append(f"{fname} missing columns {missing}")
+            continue
+        non_numeric = [c for c in NUMERIC_COLUMNS if not pd.api.types.is_numeric_dtype(df[c])]
+        children = pd.to_numeric(df["Children"].replace("NA", np.nan), errors="coerce")
+        if (children.isna() & df["Children"].notna()
+                & (df["Children"].astype(str).str.strip() != "NA")).any():
+            non_numeric.append("Children")
+        if non_numeric:
+            problems.append(f"{fname} non-numeric columns {non_numeric}")
+            continue
+        df["HotelCode"] = code
+        frames[code] = df
+    checks.append(_check("P1 files, columns and types", not problems,
+                         "; ".join(problems) or "2 files, all columns, numeric types",
+                         "2 files, all columns, numeric types",
+                         f"{len(REQUIRED_COLUMNS)} required columns per file"))
+    if problems:
+        return None, checks
+
+    # P2 -- row count per file equals the published release
+    counts = {code: len(df) for code, df in frames.items()}
+    checks.append(_check("P2 row counts", counts == EXPECTED_ROWS, counts, EXPECTED_ROWS,
+                         "rows per source file"))
+
+    # P3 -- value domains of the fields the transforms rely on
+    raw = pd.concat(list(frames.values()), ignore_index=True)
+    status = raw["ReservationStatus"].astype(str).str.strip()
+    status_date = pd.to_datetime(raw["ReservationStatusDate"], errors="coerce")
+    bad = {
+        "IsCanceled not 0/1": int((~raw["IsCanceled"].isin([0, 1])).sum()),
+        "LeadTime negative": int((raw["LeadTime"] < 0).sum()),
+        "year outside 2015-2017": int((~raw["ArrivalDateYear"].between(2015, 2017)).sum()),
+        "unknown month name": int((~raw["ArrivalDateMonth"].astype(str).str.strip()
+                                   .isin(MONTHS)).sum()),
+        "day outside 1-31": int((~raw["ArrivalDateDayOfMonth"].between(1, 31)).sum()),
+        "negative nights": int(((raw["StaysInWeekendNights"] < 0)
+                                | (raw["StaysInWeekNights"] < 0)).sum()),
+        "negative guests": int(((raw["Adults"] < 0) | (raw["Babies"] < 0)).sum()),
+        "ADR missing": int(raw["ADR"].isna().sum()),
+        "unknown status": int((~status.isin(STATUSES)).sum()),
+        "unparseable status date": int(status_date.isna().sum()),
+    }
+    failing = {k: v for k, v in bad.items() if v}
+    checks.append(_check("P3 value domains", not failing,
+                         failing or "0 out-of-domain values", "0 out-of-domain values",
+                         "flags, years, months, days, nights, guests, ADR present, "
+                         "statuses, status dates"))
+    if not all(c["passed"] for c in checks):
+        return None, checks
+    print(f"[extract] {len(raw):,} bookings read (H1 40,060 + H2 79,330 expected)")
+    return raw, checks
 
 
 def profile_source(raw: pd.DataFrame) -> dict:
@@ -261,8 +374,25 @@ def profile_source(raw: pd.DataFrame) -> dict:
 # ----------------------------------------------------------------------
 # Cleaning (each rule logs the number of rows it removes)
 # ----------------------------------------------------------------------
-def clean(df: pd.DataFrame, log: dict) -> pd.DataFrame:
+def clean(df: pd.DataFrame, log: dict, rejected: list | None = None) -> pd.DataFrame:
+    """Apply the four rules in order. When `rejected` is a list, every removed
+    row is appended to it (as a small frame) with the rule that removed it, so
+    the warehouse keeps the rows themselves and not only their count."""
     n0 = len(df)
+
+    def drop(df: pd.DataFrame, m: pd.Series, rule: str) -> pd.DataFrame:
+        if rejected is not None and m.any():
+            r = df.loc[m, ["HotelCode", "ArrivalDateYear", "ArrivalDateMonth",
+                           "ArrivalDateDayOfMonth", "StaysInWeekendNights",
+                           "StaysInWeekNights", "Adults", "Children", "Babies",
+                           "ADR", "MarketSegment", "IsCanceled"]].copy()
+            # same identity rule as BookingId (hotel code + source row index)
+            r.insert(0, "SourceRowId",
+                     (r["HotelCode"] + "_" + r.index.astype(str)).to_numpy())
+            r.insert(1, "Rule", rule)
+            r.insert(2, "Reason", CLEANING_RULES[rule].split(";")[0].split(" (")[0])
+            rejected.append(r)
+        return df[~m]
 
     # fixed-width string fields in the source (room types, segments, ...) carry
     # trailing spaces -- strip every string column first
@@ -276,26 +406,26 @@ def clean(df: pd.DataFrame, log: dict) -> pd.DataFrame:
     # Rule 1: negative ADR (paper: minimum ADR is -6.38 at H1)
     m = df["ADR"] < 0
     log["negative_adr"] = int(m.sum())
-    df = df[~m]
+    df = drop(df, m, "negative_adr")
 
     # Rule 2: extreme ADR outliers (paper: maximum ADR is 5,400 at H2).
     # Transparent cap at 1,000 EUR/night -- ~10x the typical city-hotel ADR.
     m = df["ADR"] > 1000
     log["extreme_adr"] = int(m.sum())
-    df = df[~m]
+    df = drop(df, m, "extreme_adr")
 
     # Rule 3: impossible party sizes (paper: maximum 55 adults at H1) and
     # bookings with zero guests of any kind
     m = (df["Adults"] > 20) | ((df["Adults"] + df["Children"] + df["Babies"]) == 0)
     log["impossible_party"] = int(m.sum())
-    df = df[~m]
+    df = drop(df, m, "impossible_party")
 
     # Rule 4: stays with zero total nights (day-use / data errors; they generate
     # no room-nights, so they are excluded from the facts and logged)
     nights = df["StaysInWeekendNights"] + df["StaysInWeekNights"]
     m = nights == 0
     log["zero_nights"] = int(m.sum())
-    df = df[~m]
+    df = drop(df, m, "zero_nights")
 
     log["rows_in"] = n0
     log["rows_out"] = len(df)
@@ -479,6 +609,69 @@ def build_facts(con: duckdb.DuckDBPyConnection, fn: pd.DataFrame, cap: pd.DataFr
     con.register("fact_daily_occupancy", snap)
     print(f"[facts] fact_room_night: {len(fact_room_night):,} rows; "
           f"fact_daily_occupancy: {len(snap):,} rows (dense)")
+
+
+def stage(clean_df: pd.DataFrame) -> tuple[duckdb.DuckDBPyConnection, pd.DataFrame, pd.DataFrame]:
+    """Assemble dimensions and facts in an in-memory DuckDB staging area.
+
+    Nothing is written to disk here: the quality gates run on this staged
+    copy, and the warehouse file is only created by publish() after they pass."""
+    con = duckdb.connect()            # in-memory staging database
+    con.execute("SET TimeZone = 'UTC'")
+    fn = explode_stays(clean_df)
+    hotels = estimate_capacity(fn)
+    build_dims(con, fn, hotels)
+    build_facts(con, fn, hotels)
+    # materialise the registered frames as staging tables, then drop the frame
+    # registrations so the gates read the staged tables, not the pandas copies
+    for t in TABLES:
+        con.execute(f"CREATE TABLE {t}_staged AS SELECT * FROM {t}")
+    for t in TABLES:
+        con.unregister(t)
+        con.execute(f"ALTER TABLE {t}_staged RENAME TO {t}")
+    print(f"[stage] {len(TABLES)} tables staged in memory (no warehouse file written)")
+    return con, fn, hotels
+
+
+def publish(stage_con: duckdb.DuckDBPyConnection, build_path: Path,
+            rejected: pd.DataFrame) -> None:
+    """Load: copy the gated staging tables into a new warehouse file."""
+    if build_path.exists():
+        build_path.unlink()
+    stage_con.execute(f"ATTACH '{build_path.as_posix()}' AS out")
+    for t in TABLES:
+        stage_con.execute(f"CREATE TABLE out.{t} AS SELECT * FROM {t}")
+    stage_con.register("rejected_frame", rejected)
+    stage_con.execute(f"CREATE TABLE out.{REJECT_TABLE} AS SELECT * FROM rejected_frame")
+    stage_con.unregister("rejected_frame")
+    stage_con.execute("DETACH out")
+    print(f"[load] {len(TABLES)} tables + {REJECT_TABLE} ({len(rejected):,} rows) "
+          f"written to {build_path.name}")
+
+
+def _log_run(warehouse_dir: Path, entry: dict) -> None:
+    """Every run, passed or failed, appends one JSON line to etl_runs.jsonl."""
+    warehouse_dir.mkdir(parents=True, exist_ok=True)
+    with open(warehouse_dir / "etl_runs.jsonl", "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry, default=str) + "\n")
+
+
+def _fail(warehouse_dir: Path, started_at: str, t0: float, stage_name: str,
+          checks: list) -> bool:
+    failed = [c for c in checks if not c.get("passed")]
+    report = {"status": "FAIL", "started_at": started_at,
+              "duration_s": round(time.time() - t0, 2), "stopped_at": stage_name,
+              "failed": failed, "all_checks": checks,
+              "warehouse": "not written; the published warehouse was left untouched"}
+    warehouse_dir.mkdir(parents=True, exist_ok=True)
+    (warehouse_dir / "etl_failure.json").write_text(
+        json.dumps(report, indent=2, default=str), encoding="utf-8")
+    _log_run(warehouse_dir, {k: report[k] for k in
+                             ("status", "started_at", "duration_s", "stopped_at")}
+             | {"failed": [c.get("check") or c.get("gate_name") for c in failed]})
+    print(f"[abort] {stage_name} failed ({', '.join(str(c.get('check') or c.get('gate_name')) for c in failed)}): "
+          f"no warehouse file was written; details in {warehouse_dir / 'etl_failure.json'}")
+    return False
 
 
 # ----------------------------------------------------------------------
@@ -701,7 +894,7 @@ def dump_schema(con: duckdb.DuckDBPyConnection, path: Path) -> None:
         SELECT table_name FROM duckdb_tables()
         WHERE database_name = current_database() AND schema_name = 'main'""").fetchall()]
     order = {name: i for i, name in enumerate(
-        TABLES + ["etl_run", "dq_gate_result", "cleaning_rule",
+        TABLES + [REJECT_TABLE, "etl_run", "dq_gate_result", "cleaning_rule",
                   "model_catalog", "fact_scenario_run"])}
     tables.sort(key=lambda t: order.get(t, len(order)))
     views = [r[0] for r in con.execute("""
@@ -776,59 +969,57 @@ def _restore_mbms(con: duckdb.DuckDBPyConnection, prev: Path | None) -> None:
 # ----------------------------------------------------------------------
 # Run
 # ----------------------------------------------------------------------
-def run(data_dir: Path, db_path: Path) -> bool:
+def run(data_dir: Path, db_path: Path, tamper=None) -> bool:
+    """Extract -> source checks -> clean/conform in staging -> gates -> load.
+
+    `tamper`, when given, is called with the staging connection just before
+    the gates run; the tests use it to break one gate on purpose and check
+    that nothing is published."""
     t0 = time.time()
     started_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    log: dict = {}
-    raw = extract(data_dir)
+    wh_dir = db_path.parent
+
+    # 1. extract + source checks P1-P3 (nothing else runs if they fail)
+    raw, source_checks = check_source(data_dir)
+    if raw is None:
+        return _fail(wh_dir, started_at, t0, "source checks", source_checks)
     profile = profile_source(raw)
-    clean_df = clean(raw.copy(), log)
+
+    # 2. clean and conform in memory; every removed row kept with its rule
+    log: dict = {}
+    rejected_parts: list = []
+    clean_df = clean(raw.copy(), log, rejected_parts)
+    rejected = (pd.concat(rejected_parts, ignore_index=True) if rejected_parts
+                else pd.DataFrame(columns=["SourceRowId", "Rule", "Reason"]))
     clean_df = transform_dates(clean_df)
 
+    # 3. stage dimensions and facts in memory (no warehouse file yet)
+    con, fn, hotels = stage(clean_df)
+    if tamper is not None:
+        tamper(con)
+
+    # 4. the six gates on the staged data
+    gates = quality_gates(con, clean_df)
+    if not all(g["passed"] for g in gates):
+        con.close()
+        return _fail(wh_dir, started_at, t0, "quality gates", source_checks + gates)
+
+    # 5. load: only now is a warehouse file created
     db_path.parent.mkdir(parents=True, exist_ok=True)
     build_path = db_path.with_name(db_path.stem + ".building.duckdb")
-    if build_path.exists():
-        build_path.unlink()
-    prev = _preserve_mbms(db_path)
+    publish(con, build_path, rejected)
+    con.close()
 
     con = duckdb.connect(str(build_path))
     con.execute("SET TimeZone = 'UTC'")
-
-    fn = explode_stays(clean_df)
-    hotels = estimate_capacity(fn)
-    build_dims(con, fn, hotels)
-    build_facts(con, fn, hotels)
-
-    # materialise registered frames as tables (ETL is replace-load, into a new file)
-    for t in TABLES:
-        con.execute(f"CREATE OR REPLACE TABLE {t} AS SELECT * FROM {t}")
-    # the registered frames live in the temp schema and would shadow the tables
-    # in later queries -- drop them so the gates and views read the published
-    # tables, not the in-memory copies
-    for t in TABLES:
-        con.unregister(t)
     create_views(con)
-
-    gates = quality_gates(con, clean_df)
-    ok = all(g["passed"] for g in gates)
-
-    run_id = 1
-    summary_extra = {}
-    if ok:
-        run_id = int(time.time())
-        summary_extra["kpis"] = write_audit(con, run_id, time.time() - t0,
-                                            gates, log, raw, clean_df)
+    run_id = int(time.time())
+    summary_extra = {"kpis": write_audit(con, run_id, time.time() - t0,
+                                         gates, log, raw, clean_df)}
     con.close()
 
-    if not ok:
-        build_path.unlink(missing_ok=True)
-        if prev is not None and prev.exists():
-            prev.unlink()
-        print("[abort] a quality gate failed: the published warehouse was left untouched "
-              "and no partial warehouse was written")
-        return False
-
-    # atomic publish: the previous file is only replaced after all gates passed
+    # swap the new file in for the published one (MBMS history carried over below)
+    prev = _preserve_mbms(db_path)
     try:
         if db_path.exists():
             db_path.unlink()
@@ -837,6 +1028,8 @@ def run(data_dir: Path, db_path: Path) -> bool:
         print(f"[publish] cannot replace {db_path} ({e}); close the app/notebook "
               f"reading it and re-run, or use --db to publish elsewhere")
         build_path.unlink(missing_ok=True)
+        if prev is not None and prev.exists():
+            prev.unlink()
         return False
 
     # audit files beside the warehouse
@@ -854,9 +1047,11 @@ def run(data_dir: Path, db_path: Path) -> bool:
         "started_at": started_at,
         "duration_s": round(time.time() - t0, 2),
         "source": {"files": ["H1.csv", "H2.csv"], "profile": profile,
+                   "checks": source_checks,
                    "sha256": {f.name: hashlib.sha256(f.read_bytes()).hexdigest()
                               for f in (data_dir / "H1.csv", data_dir / "H2.csv")}},
         "cleaning": log,
+        "rejected_rows": int(len(rejected)),
         "warehouse": {
             "bookings": sum(v["bookings"] for v in kpis.values()),
             "booking_nights": booking_nights,
@@ -882,6 +1077,14 @@ def run(data_dir: Path, db_path: Path) -> bool:
     if prev is not None and prev.exists():
         prev.unlink()
 
+    (wh_dir / "etl_failure.json").unlink(missing_ok=True)   # a stale failure no longer applies
+    _log_run(wh_dir, {"status": "PASS", "started_at": started_at,
+                      "duration_s": round(time.time() - t0, 2), "run_id": run_id,
+                      "source_checks_passed": sum(c["passed"] for c in source_checks),
+                      "gates_passed": sum(g["passed"] for g in gates),
+                      "rows_raw": len(raw), "rows_clean": len(clean_df),
+                      "rows_rejected": int(len(rejected)),
+                      "booking_nights": booking_nights})
     print(f"[load] warehouse at {db_path}; cleaning log at {log_path}; "
           f"summary at {summary_path}")
     for code, k in summary_extra["kpis"].items():
