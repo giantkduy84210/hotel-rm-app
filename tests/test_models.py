@@ -235,7 +235,7 @@ def test_m3_rejects_out_of_window_offer(con):
         mbms.run_model(con, "M3", dict(week, offers=[
             {"arrival": "2017-09-24", "nights": 2, "rooms": 10,
              "room_type": "A", "rate": 90.0}]), scenario_name="test")
-    with pytest.raises(ValueError, match="end date"):
+    with pytest.raises(ValueError, match="last night of the week"):
         mbms.run_model(con, "M3", dict(week, end_date="2017-09-05", offers=[
             {"arrival": "2017-09-06", "nights": 2, "rooms": 10,
              "room_type": "A", "rate": 90.0}]), scenario_name="test")

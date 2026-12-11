@@ -110,8 +110,8 @@ def transient_inputs(con, hotel: str, date: str) -> dict:
     p_H, share = month_inputs(con, hotel, ts.month)
     if ts > SIM_TODAY and (ts - SIM_TODAY).days > MAX_AHEAD:
         raise ValueError(
-            f"The arrival date is more than {MAX_AHEAD} nights after the last "
-            f"recorded night ({SIM_TODAY:%Y-%m-%d}), outside M1's forecast horizon.")
+            f"The arrival date is more than {MAX_AHEAD} nights after today "
+            f"({SIM_TODAY:%d %b %Y}): too far ahead to forecast. Pick an earlier date.")
     mu = float(_forecast_nights(con, hotel, ts, 1, fc)[0]) * share
     return {"p_H": p_H, "mu": mu, "sigma": float(fc["sigma"]),
             "sigma_source": fc["source"], "forecast_method": fc["method"],
@@ -249,8 +249,8 @@ def run(con, params: dict) -> dict:
             f"pick a later date.")
     if (arrival_ts - SIM_TODAY).days > MAX_AHEAD:
         raise ValueError(
-            f"The arrival date is more than {MAX_AHEAD} nights after the last recorded "
-            f"night ({SIM_TODAY:%Y-%m-%d}), outside M1's forecast horizon.")
+            f"The arrival date is more than {MAX_AHEAD} nights after today "
+            f"({SIM_TODAY:%d %b %Y}): too far ahead to forecast. Pick an earlier date.")
 
     si = stay_inputs(con, hotel, arrival, nights, params.get("p_H"),
                      params.get("mu"), params.get("sigma"))

@@ -92,9 +92,9 @@ def run(con, params: dict) -> dict:
 
     if start > end:
         raise ValueError(
-            "The end date must be on or after the start date of the window.")
+            "The last night of the week must be on or after the first night.")
     if not offers:
-        raise ValueError("Add at least one offer before optimising the week.")
+        raise ValueError("Add at least one group before comparing.")
     if start <= m2.SIM_TODAY and pickup_override is None:
         raise ValueError(
             f"Pick a week that starts after today ({m2.SIM_TODAY:%d %b %Y}).")
@@ -102,23 +102,20 @@ def run(con, params: dict) -> dict:
         arrival = pd.Timestamp(o["arrival"])
         if not (start <= arrival <= end):
             raise ValueError(
-                f"Offer {i + 1} arrives on {arrival.strftime('%Y-%m-%d')}, "
-                f"outside the window {start.strftime('%Y-%m-%d')} to "
-                f"{end.strftime('%Y-%m-%d')}. Move its arrival into the window "
-                f"(or widen the window) and run again.")
+                f"Group {i + 1} arrives on {arrival:%d %b %Y}, outside the window "
+                f"{start:%d %b} to {end:%d %b %Y}. Move its arrival into those dates.")
         checkout = arrival + pd.Timedelta(days=int(o["nights"]) - 1)
         if checkout > end:
             raise ValueError(
-                f"Offer {i + 1} checks out on {checkout.strftime('%Y-%m-%d')}, "
-                f"after the window ends on {end.strftime('%Y-%m-%d')}. Its "
-                f"rooms would occupy capacity outside the modelled dates.")
+                f"Group {i + 1} stays until {checkout:%d %b %Y}, after the last night "
+                f"compared ({end:%d %b %Y}). Shorten its stay or move it earlier.")
 
     K = _per_type_capacity(con, hotel)
     for i, o in enumerate(offers):
         if o.get("room_type") is not None and o["room_type"] not in K:
             raise ValueError(
-                f"Offer {i + 1} asks for room type {o['room_type']!r}, which has "
-                f"no capacity history at {hotel} (known types: {', '.join(sorted(K))}).")
+                f"Group {i + 1} asks for room type {o['room_type']}, which this hotel "
+                f"does not have (types: {', '.join(sorted(K))}).")
 
     n_nights = (end - start).days + 1
     si = m2.stay_inputs(con, hotel, start.strftime("%Y-%m-%d"), n_nights)
@@ -161,7 +158,8 @@ def run(con, params: dict) -> dict:
                      f"capT_{d.replace('-', '')}_{t}")
     prob.solve(pulp.PULP_CBC_CMD(msg=0))
     if pulp.LpStatus[prob.status] != "Optimal":
-        raise RuntimeError(f"M3 status: {pulp.LpStatus[prob.status]}")
+        raise RuntimeError(
+            f"The groups could not be compared (solver status {pulp.LpStatus[prob.status]}).")
     chosen = [i for i in range(G) if z[i].value() > 0.5]
 
     def use_of(sel) -> dict:

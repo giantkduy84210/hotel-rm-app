@@ -256,7 +256,7 @@ def test_m3_unknown_room_type_rejected_with_message(con):
     """A room type with no capacity history used to crash with KeyError
     (HTTP 500); it must be a plain message."""
     week = {"hotel": "H1", "start_date": "2017-09-11", "end_date": "2017-09-17"}
-    with pytest.raises(ValueError, match="no capacity history"):
+    with pytest.raises(ValueError, match="does not have"):
         mbms.run_model(con, "M3", dict(week, offers=[
             {"arrival": "2017-09-12", "nights": 2, "rooms": 10,
              "room_type": "Z", "rate": 90.0}]), scenario_name="contract")
