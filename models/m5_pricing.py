@@ -103,13 +103,12 @@ def required_adr(occ0: float, adr0: float, e: float, target: float) -> float:
             # very high rate cannot close the gap at this price sensitivity
             raise TargetNotReachable(
                 "target_above_curve",
-                "This target can't be reached at this price sensitivity - "
-                "the demand curve flattens faster than the rate rises. Try a "
-                "lower target or a lower guest price sensitivity.")
+                "This goal cannot be reached by raising the rate: guests "
+                "would drop away faster than the rate goes up. Try a lower "
+                "goal.")
         raise TargetNotReachable(
             "target_below_curve",
-            "This target is below the RevPAR the hotel already achieves at "
-            "the lowest sensible rate - try a higher target.")
+            "The hotel already earns this much per room. Try a higher goal.")
     a = float(optimize.brentq(revpar_minus_target, lo, hi))
     if occ0 * (a / adr0) ** e > 1.0 + 1e-9:
         # a lower rate would need more rooms than the hotel has

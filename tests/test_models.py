@@ -283,7 +283,7 @@ def test_m5_unreachable_target_returns_structured_reason(con):
                          scenario_name="test")
     assert res["reachable"] is False
     assert res["reason"] == "target_above_curve"
-    assert "price sensitivity" in res["message"]
+    assert "raising the rate" in res["message"]
     assert "required_adr" not in res
     assert res["headline_kpi"] is None
 
