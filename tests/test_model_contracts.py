@@ -382,3 +382,23 @@ def test_today_endpoint_matches_the_web_constant():
     assert body["today"] == "2017-08-31"
     if web.exists():
         assert f'TODAY = "{body["today"]}"' in web.read_text()
+
+
+def test_coming_nights_match_the_booking_limit(con, monkeypatch):
+    """The front office's list: nights after today, each limit equal to the
+    booking limit for that month and days ahead."""
+    from fastapi.testclient import TestClient
+    import api
+    monkeypatch.setattr(api, "get_db", api.get_db_rw)
+    client = TestClient(api.app)
+    body = client.get("/api/nights/H1?days=7").json()
+    assert body["today"] == "2017-08-31" and len(body["nights"]) == 7
+    assert body["nights"][0]["date"] == "2017-09-01"
+    for n in body["nights"]:
+        assert 0 <= n["rooms_expected"] <= body["capacity"]
+        assert n["limit"] >= body["capacity"] and n["over"] == n["limit"] - body["capacity"]
+    import models.m4_overbooking as m4
+    seventh = body["nights"][6]
+    r = m4.run(con, {"hotel": "H1", "month": 9, "cutoff": 7, "walk_cost_multiple": 1.5})
+    assert seventh["limit"] == r["B_star"]
+    assert client.get("/api/nights/X9").status_code == 404

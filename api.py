@@ -625,6 +625,43 @@ def monthly_summary(hotel: str):
     return {"rows": out}
 
 
+# ─── GET /api/nights/{hotel} ─────────────────────────────────
+@app.get("/api/nights/{hotel}")
+def coming_nights(hotel: str, days: int = 14, walk_cost_multiple: float = 1.5):
+    """The front office's list: for each of the next `days` nights, the rooms
+    expected and the most bookings to hold (same calculation as M4, decided
+    today, so the days ahead differ per night). Not logged as runs."""
+    if hotel not in ("H1", "H2"):
+        raise HTTPException(404, f"unknown hotel {hotel}")
+    days = max(1, min(int(days), 31))
+    con = get_db()
+    try:
+        C = int(con.execute("SELECT CapacityEstimate FROM dim_hotel WHERE HotelCode = ?",
+                            [hotel]).fetchone()[0])
+        fc = m1.winning_forecaster(con, hotel)
+        series = m1.read_series(con, hotel)
+        expected = np.asarray(fc["forecast"](series, days))
+        rows, cache = [], {}
+        for i in range(days):
+            d = m2.SIM_TODAY + pd.Timedelta(days=i + 1)
+            ahead = i + 1
+            key = (d.month, ahead)
+            if key not in cache:
+                p = m4.showup_probability(con, hotel, d.month, ahead)["p"]
+                adr = m4.month_adr(con, hotel, d.month)
+                B, _ = m4.optimal_booking_limit(C, p, adr, walk_cost_multiple * adr)
+                cache[key] = B
+            rooms = float(max(0.0, min(expected[i], C)))
+            busy = "busy" if rooms >= 0.95 * C else "quiet" if rooms < 0.7 * C else "normal"
+            rows.append({"date": d.strftime("%Y-%m-%d"), "days_ahead": ahead,
+                         "rooms_expected": round(rooms), "limit": int(cache[key]),
+                         "over": int(cache[key]) - C, "level": busy})
+        return {"hotel": hotel, "capacity": C, "today": m2.SIM_TODAY.strftime("%Y-%m-%d"),
+                "nights": rows}
+    finally:
+        con.close()
+
+
 # ─── GET /api/today ──────────────────────────────────────────
 @app.get("/api/today")
 def today():
