@@ -814,7 +814,7 @@ def list_runs(model_id: Optional[str] = None, limit: int = 50, offset: int = 0,
     order = _SORTS.get(sort, _SORTS["newest"])
     rows = con.execute(
         f"""SELECT r.run_id, r.model_id, r.scenario_name, r.run_at,
-                   r.params, r.result, r.headline_kpi
+                   r.params, r.result, r.headline_kpi, r.model_version
             FROM fact_scenario_run r{where} ORDER BY {order} LIMIT ? OFFSET ?""",
         args + [max(1, limit), max(0, offset)]).fetchall()
     con.close()
@@ -832,6 +832,7 @@ def list_runs(model_id: Optional[str] = None, limit: int = 50, offset: int = 0,
             "run_id": r[0], "model_id": r[1], "scenario_name": r[2],
             "run_at": str(r[3]), "params": params,
             "headline_kpi": r[6], "result_keys": list(result.keys()) if result else [],
+            "model_version": r[7],
         })
     return out
 
