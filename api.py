@@ -662,6 +662,127 @@ def coming_nights(hotel: str, days: int = 14, walk_cost_multiple: float = 1.5):
         con.close()
 
 
+def _arrival_share(con, hotel: str, first: str, last: str, cutoff: int = 7):
+    """Of the bookings still on the books `cutoff` days before arrival, the
+    share that arrived -- for arrivals between first and last (inclusive)."""
+    row = con.execute("""
+        SELECT COUNT(*), SUM(CASE WHEN b.IsCanceled = 0 THEN 1 ELSE 0 END)
+        FROM v_booking b
+        JOIN dim_hotel h USING (HotelKey)
+        JOIN dim_date ad ON ad.DateKey = b.ArrivalDateKey
+        WHERE h.HotelCode = ? AND ad.Date BETWEEN CAST(? AS DATE) AND CAST(? AS DATE)
+          AND b.LeadTime >= ?
+          AND (b.IsCanceled = 0 OR date_diff('day', b.CancelDate, ad.Date) < ?)""",
+        [hotel, first, last, cutoff, cutoff]).fetchone()
+    return (row[1] / row[0]) if row and row[0] else None
+
+
+# ─── GET /api/overview/{hotel} ───────────────────────────────
+@app.get("/api/overview/{hotel}")
+def overview(hotel: str):
+    """The revenue manager's morning view, three questions only:
+    1. last month against the same month a year earlier;
+    2. the coming four weeks: how many nights will be full or busy;
+    3. the coming months as they went last year: revenue per room, the share
+       of revenue from groups, how many of 100 bookings held a week ahead
+       arrive, and how many nights were full -- the inputs of Rate for a
+       month, Group quote and Booking limits."""
+    if hotel not in ("H1", "H2"):
+        raise HTTPException(404, f"unknown hotel {hotel}")
+    today = m2.SIM_TODAY
+    nights = coming_nights(hotel, days=28)["nights"]
+    con = get_db()
+    try:
+        def month_kpi(y, mth):
+            r = con.execute("""SELECT Revenue, ADR, Occupancy, RevPAR FROM v_kpi_monthly
+                               WHERE HotelCode = ? AND Year = ? AND MonthNo = ?""",
+                            [hotel, y, mth]).fetchone()
+            return None if r is None else {"revenue": round(r[0], 0), "adr": round(r[1], 2),
+                                           "occupancy_pct": round(100 * r[2], 1),
+                                           "revpar": round(r[3], 2)}
+        ly, lm = today.year, today.month
+        last = {"month": f"{ly:04d}-{lm:02d}", "now": month_kpi(ly, lm),
+                "year_before": month_kpi(ly - 1, lm)}
+        ahead = []
+        for k in range(1, 5):
+            d = (today + pd.offsets.MonthBegin(k))
+            y0, mth = d.year - 1, d.month
+            kpi = month_kpi(y0, mth)
+            g = con.execute("""
+                SELECT SUM(CASE WHEN s.MarketSegment = 'Groups' THEN f.RevenueRealised ELSE 0 END),
+                       SUM(f.RevenueRealised)
+                FROM fact_room_night f JOIN dim_hotel h USING (HotelKey)
+                JOIN dim_date dd USING (DateKey)
+                JOIN dim_market_segment s USING (MarketSegmentKey)
+                WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND dd.Year = ? AND dd.Month = ?""",
+                [hotel, y0, mth]).fetchone()
+            full = con.execute("""
+                SELECT COUNT(*) FROM v_daily_hotel v JOIN dim_hotel h USING (HotelKey)
+                JOIN dim_date dd USING (DateKey)
+                WHERE h.HotelCode = ? AND dd.Year = ? AND dd.Month = ? AND v.Occupancy >= 0.95""",
+                [hotel, y0, mth]).fetchone()[0]
+            p = m4.showup_probability(con, hotel, mth, 7)["p"]
+            ahead.append({"month": f"{d.year:04d}-{mth:02d}", "last_year": kpi,
+                          "group_pct": round(100 * g[0] / g[1], 1) if g and g[1] else None,
+                          "arrive_per_100": round(100 * p),
+                          "full_nights_last_year": int(full),
+                          "days": int(d.days_in_month)})
+        by_month = [{"month": int(r[0]), "this_year": None if r[1] is None else round(r[1], 2),
+                     "last_year": None if r[2] is None else round(r[2], 2)}
+                    for r in con.execute("""
+            SELECT MonthNo, MAX(CASE WHEN Year = ? THEN RevPAR END),
+                   MAX(CASE WHEN Year = ? THEN RevPAR END)
+            FROM v_kpi_monthly WHERE HotelCode = ? GROUP BY 1 ORDER BY 1""",
+            [today.year, today.year - 1, hotel]).fetchall()]
+    finally:
+        con.close()
+    return {"hotel": hotel, "today": today.strftime("%Y-%m-%d"), "last_month": last,
+            "by_month": by_month,
+            "coming": {"nights": len(nights),
+                       "full": sum(n["level"] == "busy" for n in nights),
+                       "busy": sum(n["level"] == "normal" for n in nights),
+                       "quiet": sum(n["level"] == "quiet" for n in nights),
+                       "first_full": next((n["date"] for n in nights if n["level"] == "busy"), None)},
+            "months_ahead": ahead}
+
+
+# ─── GET /api/arrivals-check/{hotel} ─────────────────────────
+@app.get("/api/arrivals-check/{hotel}")
+def arrivals_check(hotel: str, month: int, walk_cost_multiple: float = 1.5):
+    """Is the booking limit for `month` set on an arrival share that still
+    holds? Compares the last three months of arrivals with the same three
+    months a year earlier. When guests now arrive more often (2 in 100 or
+    more), returns the lower limit the recent share gives."""
+    if hotel not in ("H1", "H2"):
+        raise HTTPException(404, f"unknown hotel {hotel}")
+    today = m2.SIM_TODAY
+    first = (today - pd.offsets.MonthBegin(3)).normalize()
+    if first.day != 1:
+        first = first.replace(day=1)
+    con = get_db()
+    try:
+        recent = _arrival_share(con, hotel, first.strftime("%Y-%m-%d"), today.strftime("%Y-%m-%d"))
+        before = _arrival_share(con, hotel, (first - pd.DateOffset(years=1)).strftime("%Y-%m-%d"),
+                                (today - pd.DateOffset(years=1)).strftime("%Y-%m-%d"))
+        C = int(con.execute("SELECT CapacityEstimate FROM dim_hotel WHERE HotelCode = ?",
+                            [hotel]).fetchone()[0])
+        p = m4.showup_probability(con, hotel, int(month), 7)["p"]
+        adr = m4.month_adr(con, hotel, int(month))
+        B, _ = m4.optimal_booking_limit(C, p, adr, walk_cost_multiple * adr)
+        out = {"from": first.strftime("%Y-%m-%d"), "to": today.strftime("%Y-%m-%d"),
+               "recent_per_100": round(100 * recent) if recent else None,
+               "year_before_per_100": round(100 * before) if before else None,
+               "used_per_100": round(100 * p), "limit": int(B),
+               "shifted": False, "limit_if_shift_holds": int(B)}
+        if recent and before and recent - before >= 0.02:
+            p2 = min(0.999, p + (recent - before))
+            B2, _ = m4.optimal_booking_limit(C, p2, adr, walk_cost_multiple * adr)
+            out.update({"shifted": True, "limit_if_shift_holds": int(B2)})
+        return out
+    finally:
+        con.close()
+
+
 # ─── GET /api/today ──────────────────────────────────────────
 @app.get("/api/today")
 def today():
@@ -755,6 +876,115 @@ def m3_context(hotel: str, start: str, end: str):
 
 
 # ─── POST /api/run/{model_id} ────────────────────────────────
+# ─── Saved work: group requests and decisions ────────────────
+# Kept in their own small file beside the warehouse, so a data refresh
+# (which rebuilds hotel_rm.duckdb) never erases what staff decided.
+STATE_PATH = ROOT / "warehouse" / "saved_work.json"
+_state_lock = threading.Lock()
+
+
+def _load_state() -> dict:
+    if STATE_PATH.exists():
+        try:
+            return json.loads(STATE_PATH.read_text(encoding="utf-8"))
+        except ValueError:
+            pass
+    return {"next_id": 1, "requests": [], "decisions": []}
+
+
+def _save_state(state: dict) -> None:
+    STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STATE_PATH.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state, indent=1), encoding="utf-8")
+    tmp.replace(STATE_PATH)
+
+
+class GroupRequestIn(BaseModel):
+    hotel: str
+    name: str
+    arrival: str
+    nights: int
+    rooms: int
+    rate: float
+    room_type: str = "A"
+    saved_by: Optional[str] = None
+    note: Optional[str] = None
+
+
+class DecisionIn(BaseModel):
+    hotel: str
+    screen: str
+    summary: str
+    details: dict = {}
+    saved_by: Optional[str] = None
+
+
+def _new_id(state: dict) -> int:
+    i = int(state.get("next_id", 1))
+    state["next_id"] = i + 1
+    return i
+
+
+@app.get("/api/requests/{hotel}")
+def list_requests(hotel: str):
+    """Group requests still open, soonest arrival first (past ones drop off)."""
+    today = m2.SIM_TODAY.strftime("%Y-%m-%d")
+    with _state_lock:
+        rows = [r for r in _load_state()["requests"]
+                if r["hotel"] == hotel and r["arrival"] > today]
+    return {"requests": sorted(rows, key=lambda r: (r["arrival"], r["id"]))}
+
+
+@app.post("/api/requests")
+def add_request(req: GroupRequestIn):
+    if req.hotel not in ("H1", "H2"):
+        raise HTTPException(404, f"unknown hotel {req.hotel}")
+    if req.nights < 1 or req.rooms < 1 or req.rate <= 0 or not req.name.strip():
+        raise HTTPException(422, "Give the group a name, at least one room and night, and a rate.")
+    with _state_lock:
+        state = _load_state()
+        row = {"id": _new_id(state), **req.model_dump(), "name": req.name.strip(),
+               "saved_at": pd.Timestamp.now().isoformat(timespec="seconds")}
+        state["requests"].append(row)
+        _save_state(state)
+    return row
+
+
+@app.delete("/api/requests/{request_id}")
+def delete_request(request_id: int):
+    with _state_lock:
+        state = _load_state()
+        before = len(state["requests"])
+        state["requests"] = [r for r in state["requests"] if r["id"] != request_id]
+        if len(state["requests"]) == before:
+            raise HTTPException(404, "No such request.")
+        _save_state(state)
+    return {"deleted": request_id}
+
+
+@app.get("/api/decisions/{hotel}")
+def list_decisions(hotel: str, limit: int = 20):
+    """Decisions staff saved, newest first."""
+    with _state_lock:
+        rows = [d for d in _load_state()["decisions"] if d["hotel"] == hotel]
+    return {"decisions": sorted(rows, key=lambda d: d["id"], reverse=True)[:max(1, min(limit, 200))]}
+
+
+@app.post("/api/decisions")
+def add_decision(req: DecisionIn):
+    if req.hotel not in ("H1", "H2"):
+        raise HTTPException(404, f"unknown hotel {req.hotel}")
+    if not req.summary.strip():
+        raise HTTPException(422, "Nothing to save.")
+    with _state_lock:
+        state = _load_state()
+        row = {"id": _new_id(state), **req.model_dump(),
+               "saved_at": pd.Timestamp.now().isoformat(timespec="seconds")}
+        state["decisions"].append(row)
+        _save_state(state)
+    return row
+
+
 class RunRequest(BaseModel):
     params: dict
 
