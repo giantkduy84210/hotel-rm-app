@@ -28,3 +28,14 @@ def test_deleting_a_kept_request_removes_its_decision(tmp_path, monkeypatch):
     assert c.delete(f"/api/requests/{r['id']}").status_code == 200
     left = [d["summary"] for d in c.get("/api/decisions/H1").json()["decisions"]]
     assert left == ["other"]
+
+
+def test_rollup_revenue_per_room_is_revenue_over_rooms_and_days():
+    import api
+    from fastapi.testclient import TestClient
+    c = TestClient(api.app)
+    rev = {r["period"]: r["value"] for r in c.get("/api/olap/H1/rollup?level=month&measure=revenue").json()["rows"]}
+    rp = {r["period"]: r["value"] for r in c.get("/api/olap/H1/rollup?level=month&measure=revpar").json()["rows"]}
+    assert rp.keys() == rev.keys()
+    cap, month = 187, "2016-08"          # 31 days
+    assert abs(rp[month] - rev[month] / (cap * 31)) < 0.02

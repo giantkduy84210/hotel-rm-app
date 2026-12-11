@@ -232,11 +232,13 @@ def olap_rollup(
         "revenue": "SUM(f.RevenueRealised)",
         "nights": "SUM(CASE WHEN f.IsCanceled = 0 THEN 1 ELSE 0 END)::BIGINT",
         "adr": "ROUND(SUM(f.RevenueRealised) / NULLIF(SUM(CASE WHEN f.IsCanceled = 0 THEN 1 ELSE 0 END), 0), 2)",
+        # revenue per available room: the revenue worked out below, divided by the rooms of the hotel
+        "revpar": "SUM(f.RevenueRealised)",
     }
     if level not in period_expr:
         raise HTTPException(400, "level must be day|month|quarter|year")
     if measure not in measure_expr:
-        raise HTTPException(400, "measure must be revenue|nights|adr")
+        raise HTTPException(400, "measure must be revenue|nights|adr|revpar")
 
     def csv_list(value: Optional[str]) -> Optional[list[str]]:
         return None if value is None else [v for v in value.split(",") if v]
@@ -268,6 +270,17 @@ def olap_rollup(
         JOIN dim_room_type r ON r.RoomTypeKey = f.ReservedRoomTypeKey
         WHERE {' AND '.join(where)}
         GROUP BY 1 ORDER BY 1""", params).fetchall()
+
+    if measure == "revpar" and rows:
+        cap = float(con.execute("SELECT CapacityEstimate FROM dim_hotel WHERE HotelCode = ?", [hotel]).fetchone()[0])
+        days = dict(con.execute(f"""
+            SELECT {period_expr[level]} AS period, COUNT(DISTINCT d.Date)
+            FROM fact_room_night f
+            JOIN dim_hotel h USING (HotelKey)
+            JOIN dim_date d USING (DateKey)
+            WHERE h.HotelCode = ? AND d.DateKey <= ?
+            GROUP BY 1""", [hotel, DATA_END]).fetchall())
+        rows = [(p, round(v / (cap * days[p]), 2) if v is not None and days.get(p) else None) for p, v in rows]
 
     available_segments = [r[0] for r in con.execute("""
         SELECT DISTINCT s.MarketSegment
