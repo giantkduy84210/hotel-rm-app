@@ -144,12 +144,32 @@ def test_golden_m4_h1_august(con):
 # M5 -- pricing by goal seeking
 # ----------------------------------------------------------------------
 def test_golden_m5_h1_january(con):
-    res = mbms.run_model(con, "M5", {"hotel": "H1", "month": 1,
+    """Version 1.0's example, replayed on the pooled baseline."""
+    res = mbms.run_model(con, "M5", {"hotel": "H1", "month": 1, "baseline": "pooled",
                                      "elasticity": -0.8, "target_uplift": 0.20},
                          scenario_name="golden")
     assert res["month"] == 1 and res["month_name"] == "January"
     assert res["reachable"] is True
     assert res["required_adr"] == pytest.approx(140.49, abs=0.01)
+
+
+def test_golden_m5_three_answers_pooled_august(con):
+    """The plan's check: H1 August, +15%, pooled baseline."""
+    res = mbms.run_model(con, "M5", {"hotel": "H1", "month": 8, "baseline": "pooled",
+                                     "target_uplift": 0.15}, scenario_name="golden")
+    assert [s["required_adr"] for s in res["scenarios"]] == pytest.approx(
+        [216.38, 234.38, 356.46], abs=0.01)
+
+
+@pytest.mark.parametrize("hotel,target,adr", [("H1", 73.55, 91.25), ("H2", 118.80, None)])
+def test_golden_m5_october_last_year(con, hotel, target, adr):
+    """D16: October 2017 planned against October 2016, +15%, normal guests."""
+    res = mbms.run_model(con, "M5", {"hotel": hotel, "month": 10, "target_uplift": 0.15},
+                         scenario_name="golden")
+    assert res["baseline_year"] == 2016
+    assert res["target_revpar"] == pytest.approx(target, abs=0.01)
+    if adr is not None:
+        assert res["required_adr"] == pytest.approx(adr, abs=0.01)
 
 
 # ----------------------------------------------------------------------

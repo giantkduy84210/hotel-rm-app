@@ -414,3 +414,57 @@ def test_m3_sold_rooms_follow_the_forecast(con):
                     "room_type": "A", "rate": 30}]}, scenario_name="test")
     assert res["accepted_ids"] == [0]       # empty rooms: any positive rate pays
     assert all(n["quiet"] for n in res["nights_detail"])
+
+
+# ----------------------------------------------------------------------
+# M4 / M5 version 1.1
+# ----------------------------------------------------------------------
+def test_m4_month_in_hotel_terms(con):
+    """Month figures recomputed by hand from the per-night answer."""
+    from scipy import stats as st
+    res = mbms.run_model(con, "M4", {"hotel": "H1", "month": 8}, scenario_name="test")
+    assert res["B_star"] == 193
+    B, C, p = res["B_star"], res["capacity"], res["kept"] / res["on_books"]
+    s = np.arange(B + 1)
+    pm = st.binom.pmf(s, B, p)
+    walks = np.maximum(s - C, 0).dot(pm)
+    me = res["month_effect"]
+    assert me["days"] == 31
+    assert me["walk_nights"] == pytest.approx(31 * st.binom.sf(C, B, p), abs=0.1)
+    assert me["walked_guests"] == pytest.approx(31 * walks, abs=0.1)
+    assert me["walk_fees"] == pytest.approx(31 * walks * res["walk_cost"], abs=2)
+    gain = expected_pi(B, C, p, res["adr"], res["walk_cost"]) - expected_pi(C, C, p, res["adr"], res["walk_cost"])
+    assert me["extra_revenue"] == pytest.approx(31 * gain, abs=2)
+
+
+def test_m4_service_cost_lowers_what_a_room_earns(con):
+    a = mbms.run_model(con, "M4", {"hotel": "H1", "month": 8}, scenario_name="test")
+    b = mbms.run_model(con, "M4", {"hotel": "H1", "month": 8, "service_cost": 30.0},
+                       scenario_name="test")
+    assert b["month_effect"]["extra_revenue"] < a["month_effect"]["extra_revenue"]
+    assert b["B_star"] <= a["B_star"]
+
+
+def test_m5_occupancy_never_above_full():
+    """Very price-sensitive guests (-1.2) used to give 223% occupancy."""
+    from models.m5_pricing import TargetNotReachable
+    with pytest.raises(TargetNotReachable) as exc:
+        required_adr(0.9, 100.0, -1.2, 100.0)
+    assert exc.value.reason == "price_sensitive"
+    # a lower target than today needs a lower rate: never more rooms than exist
+    with pytest.raises(TargetNotReachable) as exc:
+        required_adr(0.95, 100.0, -0.5, 60.0)
+    assert exc.value.reason == "occupancy_cap"
+
+
+def test_m5_three_answers_and_reality_check(con):
+    res = mbms.run_model(con, "M5", {"hotel": "H1", "month": 10, "target_uplift": 0.15},
+                         scenario_name="test")
+    assert [s["elasticity"] for s in res["scenarios"]] == [-0.3, -0.5, -0.8]
+    adrs = [s["required_adr"] for s in res["scenarios"]]
+    assert adrs == sorted(adrs)                      # the more guests watch price, the higher
+    assert all(s["occupancy"] <= 1 for s in res["scenarios"])
+    rc = res["reality_check"]
+    hist = con.execute("""SELECT Year, ADR FROM v_kpi_monthly WHERE HotelCode = 'H1'
+                          AND MonthNo = 10 ORDER BY Year""").fetchall()
+    assert rc["highest_adr"] == pytest.approx(max(a for _, a in hist), abs=0.01)

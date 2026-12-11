@@ -98,6 +98,7 @@ def run(con, params: dict) -> dict:
     month = int(params["month"])
     h = int(params.get("cutoff") or 7)
     cw_mult = float(params.get("walk_cost_multiple") or 1.5)
+    service_cost = float(params.get("service_cost") or 0.0)
     reps = int(params.get("mc_reps") or 20000)
     seed = int(params.get("seed") or 42)
 
@@ -108,8 +109,9 @@ def run(con, params: dict) -> dict:
         est = dict(est, p_override=p)
     C = con.execute("SELECT CapacityEstimate FROM dim_hotel WHERE HotelCode = ?",
                     [hotel]).fetchone()[0]
-    r = month_adr(con, hotel, month)
-    c_w = cw_mult * r
+    adr = month_adr(con, hotel, month)
+    c_w = cw_mult * adr               # walking a guest: a multiple of the room rate
+    r = max(adr - service_cost, 0.01)  # what one more sold room really earns
 
     # critical-ratio inversion: smallest B >= C with P(S >= C) >= r / (r + c_w)
     ratio = r / (r + c_w)
@@ -127,6 +129,18 @@ def run(con, params: dict) -> dict:
     mc_walk_prob = float((S > C).mean())
     mc_walk_mean = float(np.maximum(S - C, 0).mean())
 
+    # the month in hotel terms (D15): every night of the month taken up to
+    # the limit; compared with taking exactly C bookings a night
+    days = calendar.monthrange(2017, month)[1]
+    gain_night = pi_star - expected_pi(C, C, p, r, c_w)
+    month_effect = {
+        "days": days,
+        "extra_revenue": round(gain_night * days, 0),
+        "walk_nights": round(p_walk * days, 1),
+        "walked_guests": round(e_walk * days, 1),
+        "walk_fees": round(c_w * e_walk * days, 0),
+    }
+
     return {
         "model_id": "M4",
         "hotel": hotel,
@@ -138,7 +152,9 @@ def run(con, params: dict) -> dict:
         "on_books": est["on_books"],
         "kept": est["kept"],
         "capacity": C,
-        "adr": round(float(r), 2),
+        "adr": round(float(adr), 2),
+        "service_cost": service_cost,
+        "month_effect": month_effect,
         "walk_cost": round(c_w, 2),
         "critical_ratio": round(ratio, 4),
         "B_star": B,

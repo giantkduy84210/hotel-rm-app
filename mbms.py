@@ -72,25 +72,25 @@ PLAIN = {
     },
     "M4": {
         "how": [
-            "Checks what share of bookings usually show up, counted a few days before arrival.",
-            "Compares the income from one more booking with the cost of walking a guest if everyone shows.",
-            "Picks the number of bookings where adding one more stops paying off, then double-checks it with a simulation.",
+            "Checks, for the month, how many bookings still on the books a few days before arrival finally came.",
+            "Compares what one more booking earns with the cost of moving a guest to another hotel if everyone comes.",
+            "Gives the most bookings to take per night, and what that means over the month: extra revenue, nights and guests to move, fees.",
         ],
         "assumes": [
-            "Each booking shows up independently, with the same chance.",
-            "The cost of walking a guest is a management choice (default: 1.5 times the room rate).",
+            "Each booking comes or cancels on its own, at the month's usual rate.",
+            "Moving a guest costs 1.5 times the room rate: the team's assumption, which you can change.",
         ],
-        "limits": "One night at a time. Real show-ups are less even than this simple model assumes.",
+        "limits": "One limit for every night of the month, not per day or room type. Guests staying several nights are counted like one-night guests.",
     },
     "M5": {
         "how": [
-            "Takes the month's usual occupancy and room rate.",
-            "Assumes occupancy falls as the price rises, at a rate you set (price sensitivity).",
-            "Searches for the room rate that reaches your revenue target, and shows how the answer moves if each input is off by 20%.",
+            "Starts from the same month last year: its rate, rooms sold and revenue per room.",
+            "Assumes fewer rooms sell as the rate rises; how many fewer depends on how much guests watch prices.",
+            "Gives the rate needed to reach the target for three kinds of guests, and checks it against the rates and yearly rises the hotel has actually seen.",
         ],
         "assumes": [
-            "The price sensitivity is set by you: the data has no price changes to measure it from.",
-            "It must be between -1 and 0 (higher prices lose some guests, not all).",
+            "How much guests react to price is not in the data: the three levels are the team's assumption.",
+            "No more rooms can be sold than the hotel has.",
         ],
         "limits": "Ignores the economy and competitor prices, since the data has neither. If the target is out of reach, it says so.",
     },
@@ -104,7 +104,9 @@ VERSION_HISTORY = [
     ("M3", "1.0", "2026-11-05", "First release: best mix of group offers and regular guests for one week."),
     ("M3", "1.1", "2026-12-12", "Values nights and groups exactly as the group quote does (regular demand with its forecast error, rooms groups really use, rooms given back resold); each group's lowest worthwhile rate given the others; value of one room per night; weeks after today only."),
     ("M4", "1.0", "2026-11-05", "First release: how many bookings to take for one night."),
+    ("M4", "1.1", "2026-12-12", "Same limit; optional service cost per room; the month in hotel terms: extra revenue against no overbooking, nights with walked guests, guests walked and walk fees."),
     ("M5", "1.0", "2026-11-05", "First release: the room rate that reaches a revenue target."),
+    ("M5", "1.1", "2026-12-12", "Answers for three levels of guest price sensitivity side by side; baseline is the same month last year; checked against the highest rate and yearly rises seen; occupancy capped at 100%; strong price sensitivity reported as not reachable by raising the rate."),
 ]
 
 CATALOG = [
@@ -252,6 +254,7 @@ CATALOG = [
         "params_schema": {
             "hotel": {"type": "str", "values": ["H1", "H2"], "required": True},
             "month": {"type": "int", "min": 1, "max": 12, "required": True},
+            "service_cost": {"type": "float", "min": 0, "max": 1000, "default": 0},
             "cutoff": {"type": "int", "min": 1, "max": 30, "default": 7},
             "showup_override": {"type": "float", "min": 0.05, "max": 1.0, "default": None},
             "walk_cost_multiple": {"type": "float", "min": 0.5, "max": 5.0, "default": 1.5},
@@ -260,6 +263,7 @@ CATALOG = [
         },
         "result_schema": {
             "required": ["model_id", "hotel", "month", "month_name", "cutoff_days",
+                         "service_cost", "month_effect",
                          "showup_probability", "showup_override_used", "on_books",
                          "kept", "capacity", "adr", "walk_cost", "critical_ratio",
                          "B_star", "overbooking_level", "hit_scan_bound",
@@ -274,7 +278,7 @@ CATALOG = [
         "limitations": "single night; independence across nights and bookings; binomial is a simplification of the true mixture",
         "method": "newsvendor critical ratio: smallest B with P(S >= C) >= r/(r+c_w) (binary-search inversion on scipy.stats.binom.sf, with a scan-bound flag when no interior optimum exists) + Monte Carlo verification",
         "module_path": "models.m4_overbooking",
-        "version": "1.0",
+        "version": "1.1",
     },
     {
         "model_id": "M5",
@@ -292,14 +296,16 @@ CATALOG = [
         "params_schema": {
             "hotel": {"type": "str", "values": ["H1", "H2"], "required": True},
             "month": {"type": "int", "min": 1, "max": 12, "required": True},
-            "elasticity": {"type": "float", "min": -0.99, "max": -0.01, "default": -0.8},
-            "target_uplift": {"type": "float", "min": 0.01, "max": 2.0, "default": 0.20},
+            "elasticity": {"type": "float", "min": -0.99, "max": -0.01, "default": -0.5},
+            "target_uplift": {"type": "float", "min": 0.01, "max": 2.0, "default": 0.15},
+            "baseline": {"type": "str", "values": ["last_year", "pooled"], "default": "last_year"},
         },
         # M5 answers in two shapes (reachable / unreachable): the required set
         # is the intersection, the conditional keys of each shape are optional
         "result_schema": {
             "required": ["model_id", "hotel", "month", "month_name", "elasticity",
                          "baseline", "target_revpar", "target_uplift", "reachable",
+                         "baseline_basis", "baseline_year", "scenarios", "reality_check",
                          "headline_kpi", "warnings"],
             "optional": ["required_adr", "adr_increase_pct",
                          "occupancy_at_required_adr", "tornado", "sensitivity",
@@ -308,12 +314,14 @@ CATALOG = [
         "assumptions": {
             "A1": "constant-elasticity demand response occ(ADR) = occ_0 (ADR/ADR_0)^e",
             "A2": "elasticity NOT estimable from this data (no independent price variation) -- set by the manager, sensitivity shown by tornado",
-            "A3": "goal seeking well posed for -1 < e < 0",
+            "A3": "goal seeking well posed for -1 < e < 0; e <= -1 means a higher rate lowers RevPAR (reported, not solved)",
+            "A4": "answers for three stated sensitivities (-0.3 / -0.5 / -0.8, the team's assumption) side by side; occupancy never above 100%",
+            "A5": "baseline = the same month of the most recent year (D16)",
         },
         "limitations": "no macro factors, no competitor pricing (dataset has neither); elasticity assumed",
         "method": "Brent root-finding on RevPAR(ADR) - target; tornado varies each parameter +/- 20%",
         "module_path": "models.m5_pricing",
-        "version": "1.0",
+        "version": "1.1",
     },
 ]
 

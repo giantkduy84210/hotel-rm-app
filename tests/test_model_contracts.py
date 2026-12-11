@@ -292,7 +292,7 @@ def test_run_logs_model_version_and_duration(con):
         SELECT model_id, model_version, duration_ms FROM fact_scenario_run
         WHERE run_id > ? ORDER BY run_id DESC LIMIT 1""", [before]).fetchone()
     assert row[0] == "M4"
-    assert row[1] == "1.0", "run must record the catalog version of the code that ran"
+    assert row[1] == "1.1", "run must record the catalog version of the code that ran"
     assert row[2] is not None and row[2] >= 0
 
 
