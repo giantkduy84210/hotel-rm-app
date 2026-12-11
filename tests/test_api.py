@@ -13,3 +13,18 @@ def test_decision_saved_once_and_removable(tmp_path, monkeypatch):
     assert c.delete(f"/api/decisions/{a['id']}").status_code == 200
     assert c.get("/api/decisions/H1").json()["decisions"] == []
     assert c.delete(f"/api/decisions/{a['id']}").status_code == 404
+
+
+def test_deleting_a_kept_request_removes_its_decision(tmp_path, monkeypatch):
+    import api
+    from fastapi.testclient import TestClient
+    monkeypatch.setattr(api, "STATE_PATH", tmp_path / "saved_work.json")
+    c = TestClient(api.app)
+    r = c.post("/api/requests", json={"hotel": "H1", "name": "Coach tour", "arrival": "2099-01-01",
+                                      "nights": 2, "rooms": 10, "rate": 50}).json()
+    c.post("/api/decisions", json={"hotel": "H1", "screen": "Group quote", "summary": "Coach tour kept",
+                                   "details": {"request_id": r["id"]}})
+    c.post("/api/decisions", json={"hotel": "H1", "screen": "Booking limits", "summary": "other"})
+    assert c.delete(f"/api/requests/{r['id']}").status_code == 200
+    left = [d["summary"] for d in c.get("/api/decisions/H1").json()["decisions"]]
+    assert left == ["other"]

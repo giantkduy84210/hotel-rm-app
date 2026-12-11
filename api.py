@@ -962,6 +962,9 @@ def delete_request(request_id: int):
         state["requests"] = [r for r in state["requests"] if r["id"] != request_id]
         if len(state["requests"]) == before:
             raise HTTPException(404, "No such request.")
+        # the decision written when the request was kept goes with it
+        state["decisions"] = [d for d in state["decisions"]
+                              if (d.get("details") or {}).get("request_id") != request_id]
         _save_state(state)
     return {"deleted": request_id}
 
