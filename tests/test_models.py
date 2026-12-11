@@ -457,6 +457,15 @@ def test_m5_occupancy_never_above_full():
     assert exc.value.reason == "occupancy_cap"
 
 
+def test_m5_hotel_sets_its_own_three_levels(con):
+    res = mbms.run_model(con, "M5", {"hotel": "H1", "month": 10, "target_uplift": 0.10,
+                                     "sensitivities": [-0.2, -0.4, -0.6]}, scenario_name="test")
+    assert [s["elasticity"] for s in res["scenarios"]] == [-0.2, -0.4, -0.6]
+    with pytest.raises(ValueError):
+        mbms.run_model(con, "M5", {"hotel": "H1", "month": 10, "sensitivities": [-0.2, -0.4]},
+                       scenario_name="test")
+
+
 def test_m5_three_answers_and_reality_check(con):
     res = mbms.run_model(con, "M5", {"hotel": "H1", "month": 10, "target_uplift": 0.15},
                          scenario_name="test")

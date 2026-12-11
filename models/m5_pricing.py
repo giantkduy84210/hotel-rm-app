@@ -176,8 +176,15 @@ def run(con, params: dict) -> dict:
     target = base["RevPAR_0"] * (1 + uplift)
     check = reality_check(con, hotel, month)
 
+    # the hotel may state its own three levels (little, normal, strong)
+    custom = params.get("sensitivities")
+    levels = SENSITIVITY
+    if custom:
+        if len(custom) != 3 or not all(isinstance(c, (int, float)) and -1 < c < 0 for c in custom):
+            raise ValueError("[M5] sensitivities must be three numbers between -1 and 0")
+        levels = [(k, lab, float(c)) for (k, lab, _), c in zip(SENSITIVITY, custom)]
     scenarios = []
-    for key, label, ee in SENSITIVITY:
+    for key, label, ee in levels:
         row = {"key": key, "label": label, "elasticity": ee}
         try:
             a = required_adr(occ0, adr0, ee, target)

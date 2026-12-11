@@ -300,6 +300,8 @@ CATALOG = [
             "year": {"type": "int", "min": 2015, "max": 2030, "default": None},
             "elasticity": {"type": "float", "min": -0.99, "max": -0.01, "default": -0.5},
             "target_uplift": {"type": "float", "min": 0.01, "max": 2.0, "default": 0.15},
+            # the hotel's own three levels (little, normal, strong); default: the built-in ones
+            "sensitivities": {"type": "list", "default": None},
             "baseline": {"type": "str", "values": ["last_year", "pooled"], "default": "last_year"},
         },
         # M5 answers in two shapes (reachable / unreachable): the required set
