@@ -60,15 +60,15 @@ PLAIN = {
     },
     "M3": {
         "how": [
-            "Lists every group offer for the week and the rooms each night can hold.",
-            "Finds the mix of offers and regular guests that earns the most without overfilling any night.",
-            "Reports what a room-night is worth (the bid price) and the lowest rate each offer needs to be taken.",
+            "Lists the groups asking for rooms in the same week.",
+            "Values every night like the group quote does: the regular guests a group would push out, and the rooms groups usually give back.",
+            "Picks the groups that together bring the most money for the week, says what the others would need to pay, and what one room is worth each night.",
         ],
         "assumes": [
-            "The demand forecast is taken as given.",
-            "Each room type's capacity is estimated from the most rooms ever sold.",
+            "Regular demand and rates come from the same forecast and month averages as the group quote.",
+            "A room type can hold at most the most rooms of that type ever sold in one night.",
         ],
-        "limits": "One week at a time. Regular guests are priced at the month's average rate per room type, and their demand is capped by the forecast and the room type's usual share of the month.",
+        "limits": "One week at a time. No group allowance per night, room-holding contracts or minimum stays: it is a tool to try out next week, not the daily room plan.",
     },
     "M4": {
         "how": [
@@ -102,6 +102,7 @@ VERSION_HISTORY = [
     ("M2", "1.0", "2026-11-05", "First release: accept or reject one group from the first night's forecast; the group uses every room."),
     ("M2", "1.1", "2026-12-11", "Group quote: every night of the stay counted separately; the share of the block groups really use; rooms given back resold; floor rate, maximum discount, decisive night and maximum rooms at the asking rate instead of accept or reject; optional extra spend and service cost; the hotel's winning forecast."),
     ("M3", "1.0", "2026-11-05", "First release: best mix of group offers and regular guests for one week."),
+    ("M3", "1.1", "2026-12-12", "Values nights and groups exactly as the group quote does (regular demand with its forecast error, rooms groups really use, rooms given back resold); each group's lowest worthwhile rate given the others; value of one room per night; weeks after today only."),
     ("M4", "1.0", "2026-11-05", "First release: how many bookings to take for one night."),
     ("M5", "1.0", "2026-11-05", "First release: the room rate that reaches a revenue target."),
 ]
@@ -192,21 +193,22 @@ CATALOG = [
     },
     {
         "model_id": "M3",
-        "name": "Allocation by Linear Programming",
-        "purpose": "Several groups compete for a week of capacity -- which to accept, and what is a room-night worth?",
+        "name": "Week Allocation",
+        "purpose": "Several groups compete for one week of rooms -- which should come first, what would the others need to pay, and what is one room worth each night?",
         "model_group": "optimisation via algorithm",
-        "classification": "static; certainty; tactical",
+        "classification": "static; risk; tactical",
         "variables": {
-            "decision": "y_{d,t} >= 0 transient rooms per (night,type); z_g in {0,1} accept group g",
-            "uncontrollable_random": "D_hat_{d,t}: M1's forecast, observed before the decisions",
-            "uncontrollable_parameter": "K_{d,t} capacity; r_{d,t} transient rates; R_g group revenue; u_g room-nights used",
-            "intermediate": "pi_{d,t} shadow prices of the capacity constraints (bid prices)",
-            "result": "Z* optimal revenue; accepted set; bid prices",
+            "decision": "z_g in {0,1}: give group g its rooms",
+            "uncontrollable_random": "D_d ~ N(mu_d, sigma^2) individual demand of night d (M2's inputs); the share a_g of each block really used",
+            "uncontrollable_parameter": "C capacity; K_t room-type cap; p_d individual rate of night d's month; rate_g, rooms_g, nights_g",
+            "intermediate": "used_d = sum u_g z_g; f_d(used_d) = E[min(D_d, C - used_d)] via normal-loss (tangent cuts in the MILP)",
+            "result": "groups to put first; each group's lowest worthwhile rate given the others; value of one room per night",
         },
         "params_schema": {
             "hotel": {"type": "str", "values": ["H1", "H2"], "required": True},
             "start_date": {"type": "date", "required": True},
             "end_date": {"type": "date", "required": True},
+            "pickup_override": {"type": "float", "min": 0.01, "max": 1, "default": None},
             "offers": {"type": "list", "required": True, "items": {
                 # a typo'd offer key would otherwise surface as a KeyError
                 # (HTTP 500); validating the item shape here turns it into a
@@ -214,23 +216,25 @@ CATALOG = [
                 "arrival": {"type": "date", "required": True},
                 "nights": {"type": "int", "min": 1, "max": 30, "required": True},
                 "rooms": {"type": "int", "min": 1, "required": True},
-                "room_type": {"type": "str", "required": True},
+                "room_type": {"type": "str"},
                 "rate": {"type": "float", "min": 1, "required": True},
             }},
         },
         "result_schema": {
             "required": ["model_id", "hotel", "window", "optimal_revenue",
-                         "offers", "accepted_ids", "bid_prices",
-                         "headline_kpi", "warnings"],
+                         "group_revenue", "individual_revenue",
+                         "offers", "accepted_ids", "nights_detail", "bid_prices",
+                         "capacity", "forecast_method", "headline_kpi", "warnings"],
         },
         "assumptions": {
-            "A1": "point forecasts taken as given (certainty class; randomness handled upstream by M1/M2)",
-            "A2": "per-type capacity estimated by the same max-rooms-sold method as the hotel level",
+            "A1": "each night valued as in M2: normal individual demand around the winning forecast, month non-group rate, hotel level",
+            "A2": "each group uses the share of its block that past groups booked that far ahead used; rooms given back are resold",
+            "A3": "a group's room type is capped by the most rooms of that type sold in one night",
         },
-        "limitations": "week horizon; transient rates approximated by month-of-year averages per type; non-group demand bound per type = the nightly room forecast x the type's non-group share of the month's room-nights (month-of-year, same window as M1)",
-        "method": "mixed-integer LP (PuLP, CBC solver); dual values of capacity constraints extracted as bid prices",
+        "limitations": "one week; no group allowance per night, room-holding contracts or minimum stays; room types only cap group blocks (individual demand is hotel level)",
+        "method": "MILP (PuLP, CBC): binary group choice, concave expected individual revenue as tangent cuts at every whole room, exact re-valuation; per-group floor = M2 displacement given the other chosen groups; room value = p_d P(D_d > free rooms)",
         "module_path": "models.m3_allocation",
-        "version": "1.0",
+        "version": "1.1",
     },
     {
         "model_id": "M4",

@@ -8,7 +8,7 @@ report or the interface:
   M1  H1, 28 nights          first forecast night 2017-09-01, total 4,827 rooms
   M2  H1 2016-08-15, 3n, 25 rooms @ EUR 100   reject, Delta -EUR 1,016,
       breakeven EUR 113.55, y* 180.1, p_H EUR 177.22 (August stay-month ADR)
-  M3  H1 2017-01-09..15, the 4 default offers   Z* EUR 33,332, 2 of 4 accepted, no bid prices
+  M3  H1 2017-10-09..15, 4 offers              EUR 72,006, groups 1-3 first, group 4 needs EUR 27.61
   M4  H1 August, defaults    B* = 193 (+6 over capacity 187)
   M5  H1 January, elasticity -0.8, target +20%  required ADR EUR 140.49
   dashboard H1   793 nights / 80.5% occupancy / ADR 96.60 / RevPAR 77.71
@@ -96,15 +96,35 @@ M3_DEFAULT_OFFERS = [
 ]
 
 
-def test_golden_m3_h1_default_week(con):
+def test_golden_m3_h1_old_default_week_replayed(con):
+    """The version 1.0 default week replayed with full use: same choice (the
+    two type-A offers; type B holds one room), revenue now expected value."""
     res = mbms.run_model(con, "M3", {
         "hotel": "H1", "start_date": "2017-01-09", "end_date": "2017-01-15",
+        "pickup_override": 1.0,
         "offers": [dict(o) for o in M3_DEFAULT_OFFERS]}, scenario_name="golden")
-    assert res["optimal_revenue"] == pytest.approx(33_332.0, abs=1.0)
-    assert res["accepted_ids"] == [0, 1]        # the two type-A offers
-    # January demand (~77-95 rooms a night) never fills the 187-room hotel,
-    # so no room has an opportunity cost
-    assert res["bid_prices"] == []
+    assert res["optimal_revenue"] == pytest.approx(34_163.0, abs=1.0)
+    assert res["accepted_ids"] == [0, 1]
+    assert all(n["quiet"] for n in res["nights_detail"])
+
+
+M3_NEW_WEEK = [
+    {"arrival": "2017-10-09", "nights": 4, "rooms": 40, "room_type": "A", "rate": 60},
+    {"arrival": "2017-10-10", "nights": 3, "rooms": 30, "room_type": "A", "rate": 45},
+    {"arrival": "2017-10-11", "nights": 3, "rooms": 50, "room_type": "D", "rate": 55},
+    {"arrival": "2017-10-09", "nights": 2, "rooms": 25, "room_type": "E", "rate": 20},
+]
+
+
+def test_golden_m3_h1_new_default_week(con):
+    """The screen's default week (after today): groups 1-3 first, group 4
+    would need at least EUR 27.61."""
+    res = mbms.run_model(con, "M3", {
+        "hotel": "H1", "start_date": "2017-10-09", "end_date": "2017-10-15",
+        "offers": [dict(o) for o in M3_NEW_WEEK]}, scenario_name="golden")
+    assert res["optimal_revenue"] == pytest.approx(72_006.0, abs=1.0)
+    assert res["accepted_ids"] == [0, 1, 2]
+    assert res["offers"][3]["min_rate"] == pytest.approx(27.61, abs=0.01)
 
 
 # ----------------------------------------------------------------------

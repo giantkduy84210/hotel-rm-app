@@ -1,24 +1,43 @@
 """
-M3 -- allocation by mixed-integer linear programming (static, certainty).
+M3 -- week allocation by mixed-integer programming (static, risk). Version 1.1.
 
-max  sum_{d,t} r_{d,t} y_{d,t} + sum_g R_g z_g
-s.t. y_{d,t} + sum_{g on (d,t)} u_g z_g <= K_t          (per night x type)
-     sum_t y_{d,t} + sum_{g on d} u_g z_g <= C           (per night, hotel level)
-     0 <= y_{d,t} <= D_hat_d * q_{t,m(d)}                 (non-group demand bound)
-     z_g in {0,1}
+Question: several groups ask for rooms in the same week and not all of them
+fit -- which groups should come first, and what is one room worth each night?
 
-Bid prices: the MILP is solved first for the accept/reject decision; the
-accepted/rejected binaries are then fixed and the LP re-solved, whose capacity
-duals are the bid prices (the marginal value of one more room-night).
+Every night d and every group g are valued exactly as in M2 (D13, D18):
+  u_g      = rooms_g x a_g       rooms the group really uses (a_g = share of
+                                 group bookings still on the books that many
+                                 days ahead that finally arrived, as in M2)
+  used_d   = sum_{g on d} u_g z_g
+  f_d(x)   = E[min(D_d, C - x)],  D_d ~ N(mu_d, sigma^2)  (M2's per-night inputs)
+  value    = sum_g rate_g u_g n_g z_g + sum_d p_d f_d(used_d)
+
+  max  value
+  s.t. used_d <= C                              (hotel, every night)
+       sum_{g of type t on d} u_g z_g <= K_t     (a group's room type)
+       z_g in {0,1}
+f_d is concave, so it enters the MILP as its tangent lines at every whole
+room (T_d <= f_d(x_k) + f_d'(x_k)(used_d - x_k)); the chosen set is then
+re-valued with f_d exactly.
+
+For each group the lowest worthwhile rate is the M2 floor given the other
+chosen groups:  X_g = sum_d p_d [f_d(used_d^{-g}) - f_d(used_d^{-g} + u_g)] / (u_g n_g).
+One group alone in the week therefore gets exactly the M2 floor (EV5).
+A room on night d is worth  p_d x P(D_d > C - used_d)  (the slope of f_d).
 """
+
+import math
 
 import numpy as np
 import pandas as pd
 import pulp
+from scipy import stats
 
 import models.m1_forecast as m1
+import models.m2_littlewood as m2
 
 HOTEL_KEY = {"H1": 1, "H2": 2}
+QUIET_VALUE = 0.5   # EUR: a room worth less than this is "plenty of rooms"
 
 
 def _per_type_capacity(con, hotel: str) -> dict:
@@ -32,46 +51,6 @@ def _per_type_capacity(con, hotel: str) -> dict:
           AND o.DateKey <= 20170831
         GROUP BY 1""", [hotel]).fetchall()
     return dict(rows)
-
-
-def _transient_rates(con, hotel: str) -> dict:
-    """r_{t,m}: mean realised ADR of transient bookings per
-    (room type, month-of-year 1-12)."""
-    rows = con.execute("""
-        SELECT r.ReservedRoomType, d.Month, AVG(f.ADR)
-        FROM fact_room_night f
-        JOIN dim_hotel h USING (HotelKey)
-        JOIN dim_room_type r ON r.RoomTypeKey = f.ReservedRoomTypeKey
-        JOIN dim_date d USING (DateKey)
-        JOIN dim_market_segment s USING (MarketSegmentKey)
-        WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND s.MarketSegment <> 'Groups'
-          AND d.DateKey <= 20170831
-        GROUP BY 1, 2""", [hotel]).fetchall()
-    return {(k, int(m)): float(v) for k, m, v in rows}
-
-
-def _transient_shares(con, hotel: str) -> dict:
-    """q_{t,m}: non-group room-nights of room type t in month-of-year m, as a
-    share of ALL room-nights (every segment) in that month.
-
-    M1's forecast D_hat is the hotel's total rooms sold, groups included, while
-    the LP's y variables are non-group sales only (groups enter through the
-    offers). The non-group demand bound of type t on a night in month m is
-    therefore D_hat * q_{t,m}. Summed over types, q_{t,m} is that month's
-    non-group share, so the bounds can never exceed the forecast. The same
-    model window as M1's series (dim_date.InModelWindow) is used."""
-    rows = con.execute("""
-        SELECT r.ReservedRoomType, d.Month,
-               SUM(CASE WHEN s.MarketSegment <> 'Groups' THEN 1 ELSE 0 END)::DOUBLE
-                   / SUM(COUNT(*)) OVER (PARTITION BY d.Month)
-        FROM fact_room_night f
-        JOIN dim_hotel h USING (HotelKey)
-        JOIN dim_room_type r ON r.RoomTypeKey = f.ReservedRoomTypeKey
-        JOIN dim_date d USING (DateKey)
-        JOIN dim_market_segment s USING (MarketSegmentKey)
-        WHERE h.HotelCode = ? AND f.IsCanceled = 0 AND d.InModelWindow = 1
-        GROUP BY 1, 2""", [hotel]).fetchall()
-    return {(t, int(m)): float(v) for t, m, v in rows}
 
 
 def _forecast_per_night(con, hotel: str, dates) -> dict:
@@ -90,20 +69,35 @@ def _forecast_per_night(con, hotel: str, dates) -> dict:
     return {d.strftime("%Y-%m-%d"): float(v) for d, v in zip(dates, fc)}
 
 
+def _emin(mu: float, sigma: float, x: float) -> float:
+    return m2.expected_min_classic(mu, sigma, x)
+
+
+def _nights_of(o: dict) -> list[str]:
+    a = pd.Timestamp(o["arrival"])
+    return [(a + pd.Timedelta(days=k)).strftime("%Y-%m-%d") for k in range(int(o["nights"]))]
+
+
+def _value(nights: list[dict], sigma: float, C: int, used: dict) -> float:
+    """Expected individual-guest revenue of the week for given group use."""
+    return sum(n["p_H"] * _emin(n["mu"], sigma, C - used.get(n["date"], 0.0)) for n in nights)
+
+
 def run(con, params: dict) -> dict:
     hotel = params["hotel"]
     start = pd.Timestamp(params["start_date"])
     end = pd.Timestamp(params["end_date"])
     offers = params["offers"]
+    pickup_override = params.get("pickup_override")
 
     if start > end:
         raise ValueError(
             "The end date must be on or after the start date of the window.")
     if not offers:
         raise ValueError("Add at least one offer before optimising the week.")
-    # every offer must fit inside the allocation window: an offer whose stay
-    # extends past the window end would be paid for in full while occupying
-    # capacity outside the modelled dates, inflating its value.
+    if start <= m2.SIM_TODAY and pickup_override is None:
+        raise ValueError(
+            f"Pick a week that starts after today ({m2.SIM_TODAY:%Y-%m-%d}).")
     for i, o in enumerate(offers):
         arrival = pd.Timestamp(o["arrival"])
         if not (start <= arrival <= end):
@@ -119,188 +113,178 @@ def run(con, params: dict) -> dict:
                 f"after the window ends on {end.strftime('%Y-%m-%d')}. Its "
                 f"rooms would occupy capacity outside the modelled dates.")
 
-    dates = pd.date_range(start, end, freq="D")
     K = _per_type_capacity(con, hotel)
-    C = con.execute("SELECT CapacityEstimate FROM dim_hotel WHERE HotelCode = ?",
-                    [hotel]).fetchone()[0]
-    # an offer for a room type with no capacity history cannot be priced or
-    # capacity-constrained -- reject with a plain message instead of crashing
     for i, o in enumerate(offers):
-        if o["room_type"] not in K:
+        if o.get("room_type") is not None and o["room_type"] not in K:
             raise ValueError(
                 f"Offer {i + 1} asks for room type {o['room_type']!r}, which has "
                 f"no capacity history at {hotel} (known types: {', '.join(sorted(K))}).")
-    shares = _transient_shares(con, hotel)
-    D_hat = _forecast_per_night(con, hotel, dates)
 
-    # rates by month-of-year of each night
-    rate_cache: dict = {}
-    rates = _transient_rates(con, hotel)
-    # fallback = mean of the known transient rates for this hotel+month (or,
-    # when the month has no rate at all, the hotel-wide mean)
-    _month_rates: dict = {}
-    for (t, m), v in rates.items():
-        _month_rates.setdefault(m, []).append(v)
-    _overall_rate = float(np.mean(list(rates.values()))) if rates else 80.0
-    _rate_fallback_used: set = set()   # (room_type, month) pairs priced by the fallback
-    types = sorted(t for t, v in K.items() if v and float(v) > 0)
+    n_nights = (end - start).days + 1
+    si = m2.stay_inputs(con, hotel, start.strftime("%Y-%m-%d"), n_nights)
+    nights, sigma, C = si["nights"], si["sigma"], si["capacity"]
+    dates = [n["date"] for n in nights]
 
-    def rate_for(t: str, d: pd.Timestamp) -> float:
-        month = int(d.month)
-        if (t, month) not in rate_cache:
-            rate = rates.get((t, month))
-            if rate is None:
-                vals = _month_rates.get(month)
-                rate = float(np.mean(vals)) if vals else _overall_rate
-                _rate_fallback_used.add((t, month))
-            rate_cache[(t, month)] = rate
-        return rate_cache[(t, month)]
+    # the rooms each group really uses (same as M2)
+    G = len(offers)
+    used_by, pick = [], []
+    for o in offers:
+        if pickup_override is not None:
+            a = float(pickup_override)
+        else:
+            ahead = (pd.Timestamp(o["arrival"]) - m2.SIM_TODAY).days
+            a = m2.group_pickup(con, hotel, ahead)["share"]
+        pick.append(a)
+        used_by.append(float(o["rooms"]) * a)
 
+    # ---- MILP: choose the groups --------------------------------------
     prob = pulp.LpProblem("allocation", pulp.LpMaximize)
-    y = {(d.strftime("%Y-%m-%d"), t): pulp.LpVariable(f"y_{d.strftime('%Y%m%d')}_{t}", lowBound=0)
-         for d in dates for t in types}
-    z = {i: pulp.LpVariable(f"z_{i}", cat="Binary") for i in range(len(offers))}
-
-    # objective
-    prob += pulp.lpSum(rate_for(t, d) * y[(d.strftime("%Y-%m-%d"), t)]
-                       for d in dates for t in types
-                       if rate_for(t, d) > 0) \
-        + pulp.lpSum(float(o["rooms"]) * int(o["nights"]) * float(o["rate"]) * z[i]
-                     for i, o in enumerate(offers))
-
-    # constraints
-    cap_type, cap_hotel = {}, {}
-    for d in dates:
-        ds = d.strftime("%Y-%m-%d")
-        cap_hotel[d] = pulp.LpConstraint(
-            pulp.lpSum(y[(ds, t)] for t in types)
-            + pulp.lpSum(float(o["rooms"]) * z[i] for i, o in enumerate(offers)
-                         if (pd.Timestamp(o["arrival"]).date() <= d.date()
-                             and d < pd.Timestamp(o["arrival"]) + pd.offsets.Day(int(o["nights"])))),
-            sense=pulp.LpConstraintLE, name=f"capH_{d.strftime('%Y%m%d')}", rhs=C)
-        prob += cap_hotel[d]
+    z = {i: pulp.LpVariable(f"z_{i}", cat="Binary") for i in range(G)}
+    T = {d: pulp.LpVariable(f"T_{d.replace('-', '')}", lowBound=0) for d in dates}
+    on = {d: [i for i, o in enumerate(offers) if d in _nights_of(o)] for d in dates}
+    prob += (pulp.lpSum(float(o["rate"]) * used_by[i] * int(o["nights"]) * z[i]
+                        for i, o in enumerate(offers))
+             + pulp.lpSum(n["p_H"] * T[n["date"]] for n in nights))
+    for n in nights:
+        d = n["date"]
+        used = pulp.lpSum(used_by[i] * z[i] for i in on[d])
+        prob += used <= C, f"capH_{d.replace('-', '')}"
+        mu = n["mu"]
+        for k in range(0, C):                       # tangents at every whole room
+            fk = _emin(mu, sigma, C - k)
+            slope = -stats.norm.sf((C - k - mu) / sigma)   # d f / d x at x = k
+            prob += T[d] <= fk + slope * (used - k)
+        types = {offers[i].get("room_type") for i in on[d]} - {None}
         for t in types:
-            cap_type[(ds, t)] = pulp.LpConstraint(
-                y[(ds, t)]
-                + pulp.lpSum(float(o["rooms"]) * z[i] for i, o in enumerate(offers)
-                              if o["room_type"] == t
-                              and (pd.Timestamp(o["arrival"]).date() <= d.date()
-                                   and d < pd.Timestamp(o["arrival"]) + pd.offsets.Day(int(o["nights"])))),
-                sense=pulp.LpConstraintLE, name=f"capT_{d.strftime('%Y%m%d')}_{t}",
-                rhs=float(K[t]))
-            prob += cap_type[(ds, t)]
-            # forecast demand bound
-            dh = D_hat[ds] * shares.get((t, d.month), 0.0)
-            prob += y[(ds, t)] <= max(dh, 0.0)
-
+            prob += (pulp.lpSum(used_by[i] * z[i] for i in on[d]
+                                if offers[i].get("room_type") == t) <= float(K[t]),
+                     f"capT_{d.replace('-', '')}_{t}")
     prob.solve(pulp.PULP_CBC_CMD(msg=0))
-    status = pulp.LpStatus[prob.status]
-    if status != "Optimal":
-        raise RuntimeError(f"M3 LP status: {status}")
+    if pulp.LpStatus[prob.status] != "Optimal":
+        raise RuntimeError(f"M3 status: {pulp.LpStatus[prob.status]}")
+    chosen = [i for i in range(G) if z[i].value() > 0.5]
 
-    accepted = [i for i in range(len(offers)) if z[i].value() > 0.5]
-    Z_star = pulp.value(prob.objective)
+    def use_of(sel) -> dict:
+        u = {d: 0.0 for d in dates}
+        for i in sel:
+            for d in _nights_of(offers[i]):
+                u[d] += used_by[i]
+        return u
 
-    # ---- second solve: fix z, re-solve as LP -> capacity duals = bid prices ----
-    prob2 = pulp.LpProblem("allocation_fixed", pulp.LpMaximize)
-    y2 = {(d.strftime("%Y-%m-%d"), t): pulp.LpVariable(f"y2_{d.strftime('%Y%m%d')}_{t}", lowBound=0)
-          for d in dates for t in types}
-    z2 = {i: (1 if i in accepted else 0) for i in range(len(offers))}
+    def fits(sel) -> bool:
+        u = use_of(sel)
+        if any(v > C + 1e-9 for v in u.values()):
+            return False
+        for d in dates:
+            for t in {offers[i].get("room_type") for i in sel} - {None}:
+                if sum(used_by[i] for i in sel if offers[i].get("room_type") == t
+                       and d in _nights_of(offers[i])) > float(K[t]) + 1e-9:
+                    return False
+        return True
 
-    prob2 += pulp.lpSum(rate_for(t, d) * y2[(d.strftime("%Y-%m-%d"), t)]
-                        for d in dates for t in types if rate_for(t, d) > 0) \
-        + pulp.lpSum(float(o["rooms"]) * int(o["nights"]) * float(o["rate"]) * z2[i]
-                     for i, o in enumerate(offers))
-    for d in dates:
-        ds = d.strftime("%Y-%m-%d")
-        used_h = pulp.lpSum(float(o["rooms"]) * z2[i] for i, o in enumerate(offers)
-                            if (pd.Timestamp(o["arrival"]).date() <= d.date()
-                                and d < pd.Timestamp(o["arrival"]) + pd.offsets.Day(int(o["nights"]))))
-        con_h = pulp.LpConstraint(pulp.lpSum(y2[(ds, t)] for t in types) + used_h,
-                                  sense=pulp.LpConstraintLE, name=f"capH_{d.strftime('%Y%m%d')}", rhs=C)
-        prob2 += con_h
-        for t in types:
-            used_t = pulp.lpSum(float(o["rooms"]) * z2[i] for i, o in enumerate(offers)
-                                 if o["room_type"] == t
-                                 and (pd.Timestamp(o["arrival"]).date() <= d.date()
-                                      and d < pd.Timestamp(o["arrival"]) + pd.offsets.Day(int(o["nights"]))))
-            con_t = pulp.LpConstraint(y2[(ds, t)] + used_t, sense=pulp.LpConstraintLE,
-                                      name=f"capT_{d.strftime('%Y%m%d')}_{t}", rhs=float(K[t]))
-            prob2 += con_t
-            dh = D_hat[ds] * shares.get((t, d.month), 0.0)
-            prob2 += y2[(ds, t)] <= max(dh, 0.0)
-    prob2.solve(pulp.PULP_CBC_CMD(msg=0))
+    def total(sel) -> float:
+        return (sum(float(offers[i]["rate"]) * used_by[i] * int(offers[i]["nights"]) for i in sel)
+                + _value(nights, sigma, C, use_of(sel)))
 
-    bid_prices = []
-    for d in dates:
-        ds = d.strftime("%Y-%m-%d")
-        # The opportunity cost of a room-night is the sum of the capacity
-        # duals it consumes: the hotel-level night capacity and the room-type
-        # capacity (Talluri & van Ryzin's bid price).
-        c_h = prob2.constraints.get(f"capH_{d.strftime('%Y%m%d')}")
-        pi_hotel = c_h.pi if c_h is not None and c_h.pi is not None else 0.0
-        for t in types:
-            # PuLP's constraints are a name -> constraint dict; older releases
-            # also offered get_constraint_by_name(), newer ones do not
-            c = prob2.constraints.get(f"capT_{d.strftime('%Y%m%d')}_{t}")
-            pi_type = c.pi if c is not None and c.pi is not None else 0.0
-            pi = float(pi_type) + float(pi_hotel)
-            if pi > 1e-6:
-                bid_prices.append({"date": ds, "room_type": t,
-                                   "bid_price": round(pi, 2)})
+    # ---- per-group floor given the other chosen groups -----------------
+    offer_rows = []
+    for i, o in enumerate(offers):
+        others = [j for j in chosen if j != i]
+        base = use_of(others)
+        if not fits(others + [i]):
+            floor = None
+        else:
+            lost = 0.0
+            for n in nights:
+                d = n["date"]
+                if d in _nights_of(o):
+                    lost += n["p_H"] * (_emin(n["mu"], sigma, C - base[d])
+                                        - _emin(n["mu"], sigma, C - base[d] - used_by[i]))
+            floor = round(float(max(0.0, lost / (used_by[i] * int(o["nights"])))), 2)
+        offer_rows.append({
+            "offer": o, "accepted": i in chosen,
+            "revenue": round(float(o["rate"]) * used_by[i] * int(o["nights"]), 0),
+            "expected_rooms_used": round(used_by[i], 1),
+            "pickup_share": round(pick[i], 4),
+            "min_rate": floor,
+            "fits_with_chosen": fits(others + [i]),
+        })
 
-    offer_results = [
-        {"offer": o, "accepted": i in accepted,
-         "revenue": float(o["rooms"]) * int(o["nights"]) * float(o["rate"])}
-        for i, o in enumerate(offers)]
+    # ---- value of one room each night, with the chosen groups ----------
+    u_star = use_of(chosen)
+    night_rows = []
+    for n in nights:
+        d = n["date"]
+        free = C - u_star[d]
+        value = n["p_H"] * stats.norm.sf((free - n["mu"]) / sigma)
+        night_rows.append({
+            "date": d, "room_value": round(float(value), 2),
+            "forecast_rooms": round(n["mu"], 1),
+            "individual_rate": round(n["p_H"], 2),
+            "group_rooms": round(u_star[d], 1),
+            "quiet": bool(value < QUIET_VALUE)})
 
-    # Lowest rate per offer: the rate at which the whole block just becomes
-    # worth taking, others unchanged (bisection on this offer's rate; the
-    # decision is monotone in it). None = the block cannot be taken at any rate.
-    if not params.get("_inner"):
-        def _takes(i: int, rate: float) -> bool:
-            trial = [dict(o) for o in offers]
-            trial[i]["rate"] = rate
-            res = run(con, {**params, "offers": trial, "_inner": True})
-            return i in res["accepted_ids"]
-        for i, row in enumerate(offer_results):
-            hi = max(400.0, 3.0 * float(offers[i]["rate"]))
-            if not _takes(i, hi):
-                row["min_rate"] = None
-                continue
-            lo = 0.0
-            for _ in range(9):
-                mid = (lo + hi) / 2
-                if _takes(i, mid):
-                    hi = mid
-                else:
-                    lo = mid
-            row["min_rate"] = round(hi, 2)
-
-    # transient-rate fallbacks used in this run, visible instead of silent
-    # A fallback only matters when the rate can enter the answer: the type has
-    # non-group demand that month, or an offer of that type stays in the month.
-    offer_months = {
-        (o["room_type"], (pd.Timestamp(o["arrival"]) + pd.Timedelta(days=k)).month)
-        for o in offers for k in range(int(o["nights"]))}
-    warnings = []
-    for t, m in sorted(_rate_fallback_used):
-        if shares.get((t, m), 0.0) <= 0 and (t, m) not in offer_months:
-            continue
-        month_name = pd.Timestamp(2000, m, 1).strftime("%B")
-        warnings.append(
-            f"No non-group rate for room type {t} in {month_name}; using the "
-            f"{month_name} average (EUR {rate_cache[(t, m)]:.2f})."
-        )
-
+    Z = total(chosen)
+    group_rev = sum(r["revenue"] for r in offer_rows if r["accepted"])
+    warnings = [w for w in [si["forecast_warning"]] if w]
     return {
         "model_id": "M3",
         "hotel": hotel,
         "window": [start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d")],
-        "optimal_revenue": round(float(Z_star), 0),
-        "offers": offer_results,
-        "accepted_ids": accepted,
-        "bid_prices": bid_prices,
-        "headline_kpi": round(float(Z_star), 0),
+        "optimal_revenue": round(float(Z), 0),
+        "group_revenue": round(float(group_rev), 0),
+        "individual_revenue": round(float(Z - group_rev), 0),
+        "offers": offer_rows,
+        "accepted_ids": chosen,
+        "nights_detail": night_rows,
+        "bid_prices": [{"date": r["date"], "bid_price": r["room_value"]}
+                       for r in night_rows if not r["quiet"]],
+        "capacity": int(C),
+        "forecast_method": si["forecast_method"],
+        "headline_kpi": round(float(Z), 0),
         "warnings": warnings,
     }
+
+
+def best_by_enumeration(con, params: dict) -> tuple[list[int], float]:
+    """Every subset of offers valued exactly (for tests and evaluation; n small)."""
+    offers = params["offers"]
+    best, best_val = [], -math.inf
+    for mask in range(1 << len(offers)):
+        sel = [i for i in range(len(offers)) if mask >> i & 1]
+        val = _subset_value(con, params, sel)
+        if val is not None and val > best_val + 1e-6:
+            best, best_val = sel, val
+    return best, best_val
+
+
+def _subset_value(con, params: dict, sel: list[int]) -> float | None:
+    """Exact expected week revenue when exactly the offers in `sel` are taken
+    (None when they do not fit)."""
+    start = pd.Timestamp(params["start_date"])
+    end = pd.Timestamp(params["end_date"])
+    hotel = params["hotel"]
+    offers = params["offers"]
+    si = m2.stay_inputs(con, hotel, start.strftime("%Y-%m-%d"), (end - start).days + 1)
+    nights, sigma, C = si["nights"], si["sigma"], si["capacity"]
+    K = _per_type_capacity(con, hotel)
+    used = {n["date"]: 0.0 for n in nights}
+    by_type: dict = {}
+    grp = 0.0
+    for i in sel:
+        o = offers[i]
+        if params.get("pickup_override") is not None:
+            a = float(params["pickup_override"])
+        else:
+            a = m2.group_pickup(con, hotel, (pd.Timestamp(o["arrival"]) - m2.SIM_TODAY).days)["share"]
+        u = float(o["rooms"]) * a
+        grp += float(o["rate"]) * u * int(o["nights"])
+        for d in _nights_of(o):
+            used[d] += u
+            if o.get("room_type") is not None:
+                by_type[(d, o["room_type"])] = by_type.get((d, o["room_type"]), 0.0) + u
+    if any(v > C + 1e-9 for v in used.values()):
+        return None
+    if any(v > float(K[t]) + 1e-9 for (d, t), v in by_type.items()):
+        return None
+    return grp + _value(nights, sigma, C, used)

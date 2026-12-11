@@ -45,8 +45,8 @@ SCENARIOS = {
     "M1": {"hotel": "H1", "horizon": 7},
     "M2": {"hotel": "H2", "arrival_date": "2017-09-15", "nights": 3, "rooms": 10,
            "rate": 70.0, "p_H": 100.0, "mu": 80.0, "sigma": 20.0},
-    "M3": {"hotel": "H1", "start_date": "2017-08-07", "end_date": "2017-08-13",
-           "offers": [{"arrival": "2017-08-08", "nights": 2, "rooms": 1,
+    "M3": {"hotel": "H1", "start_date": "2017-09-11", "end_date": "2017-09-17",
+           "offers": [{"arrival": "2017-09-12", "nights": 2, "rooms": 1,
                        "room_type": "A", "rate": 500.0}]},
     "M4": {"hotel": "H2", "month": 8, "cutoff": 7, "mc_reps": 5000},
     "M5": {"hotel": "H1", "month": 1, "elasticity": -0.8, "target_uplift": 0.2},
@@ -220,45 +220,45 @@ def test_malformed_date_rejected(con):
                        scenario_name="contract")
     with pytest.raises(ValueError, match="valid ISO date"):
         mbms.run_model(con, "M3", {"hotel": "H1", "start_date": "not-a-date",
-                                   "end_date": "2017-08-13", "offers": []},
+                                   "end_date": "2017-09-17", "offers": []},
                        scenario_name="contract")
 
 
 def test_m3_offer_with_typoed_key_rejected(con):
     """A typo'd offer key used to surface as a KeyError (HTTP 500); it must be
     a plain parameter error instead."""
-    week = {"hotel": "H1", "start_date": "2017-08-07", "end_date": "2017-08-13"}
+    week = {"hotel": "H1", "start_date": "2017-09-11", "end_date": "2017-09-17"}
     with pytest.raises(ValueError, match="unknown field: roms"):
         mbms.run_model(con, "M3", dict(week, offers=[
-            {"arrival": "2017-08-08", "nights": 2, "rooms": 10, "roms": 10,
+            {"arrival": "2017-09-12", "nights": 2, "rooms": 10, "roms": 10,
              "room_type": "A", "rate": 90.0}]), scenario_name="contract")
 
 
 def test_m3_offer_missing_field_rejected(con):
-    week = {"hotel": "H1", "start_date": "2017-08-07", "end_date": "2017-08-13"}
+    week = {"hotel": "H1", "start_date": "2017-09-11", "end_date": "2017-09-17"}
     with pytest.raises(ValueError, match="missing required field: rate"):
         mbms.run_model(con, "M3", dict(week, offers=[
-            {"arrival": "2017-08-08", "nights": 2, "rooms": 10,
+            {"arrival": "2017-09-12", "nights": 2, "rooms": 10,
              "room_type": "A"}]), scenario_name="contract")
 
 
 def test_m3_zero_night_offer_rejected(con):
     """A zero-night offer consumes no capacity and its acceptance is
     arbitrary -- reject it as a parameter error."""
-    week = {"hotel": "H1", "start_date": "2017-08-07", "end_date": "2017-08-13"}
+    week = {"hotel": "H1", "start_date": "2017-09-11", "end_date": "2017-09-17"}
     with pytest.raises(ValueError, match=r"offers\[0\]\.nights=0 < min 1"):
         mbms.run_model(con, "M3", dict(week, offers=[
-            {"arrival": "2017-08-08", "nights": 0, "rooms": 10,
+            {"arrival": "2017-09-12", "nights": 0, "rooms": 10,
              "room_type": "A", "rate": 90.0}]), scenario_name="contract")
 
 
 def test_m3_unknown_room_type_rejected_with_message(con):
     """A room type with no capacity history used to crash with KeyError
     (HTTP 500); it must be a plain message."""
-    week = {"hotel": "H1", "start_date": "2017-08-07", "end_date": "2017-08-13"}
+    week = {"hotel": "H1", "start_date": "2017-09-11", "end_date": "2017-09-17"}
     with pytest.raises(ValueError, match="no capacity history"):
         mbms.run_model(con, "M3", dict(week, offers=[
-            {"arrival": "2017-08-08", "nights": 2, "rooms": 10,
+            {"arrival": "2017-09-12", "nights": 2, "rooms": 10,
              "room_type": "Z", "rate": 90.0}]), scenario_name="contract")
 
 
@@ -308,8 +308,8 @@ def test_m4_monte_carlo_seeded_and_reproducible(con):
 def test_m3_solver_deterministic(con):
     """CBC must return the same optimum for the same problem twice."""
     p = dict(SCENARIOS["M3"], offers=[
-        {"arrival": "2017-08-08", "nights": 3, "rooms": 15, "room_type": "A", "rate": 60.0},
-        {"arrival": "2017-08-09", "nights": 2, "rooms": 20, "room_type": "B", "rate": 45.0}])
+        {"arrival": "2017-09-12", "nights": 3, "rooms": 15, "room_type": "A", "rate": 60.0},
+        {"arrival": "2017-09-13", "nights": 2, "rooms": 20, "room_type": "B", "rate": 45.0}])
     r1 = mbms.run_model(con, "M3", dict(p), scenario_name="contract")
     r2 = mbms.run_model(con, "M3", dict(p), scenario_name="contract")
     assert r1["optimal_revenue"] == r2["optimal_revenue"]

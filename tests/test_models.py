@@ -5,6 +5,7 @@ full validation chain (catalog lookup, parameter validation, logging).
 """
 
 import numpy as np
+import pandas as pd
 import pytest
 from scipy import stats
 
@@ -209,10 +210,10 @@ def test_m4_run_via_registry(con):
 # M3 -- MILP allocation (structural known-answers)
 # ----------------------------------------------------------------------
 def test_m3_must_accept_and_must_reject(con):
-    week = {"start_date": "2017-08-07", "end_date": "2017-08-13", "hotel": "H2"}
-    tiny = dict(week, offers=[{"arrival": "2017-08-08", "nights": 2, "rooms": 1,
+    week = {"start_date": "2017-09-11", "end_date": "2017-09-17", "hotel": "H2"}
+    tiny = dict(week, offers=[{"arrival": "2017-09-12", "nights": 2, "rooms": 1,
                                "room_type": "A", "rate": 500.0}])
-    huge = dict(week, offers=[{"arrival": "2017-08-08", "nights": 2, "rooms": 5000,
+    huge = dict(week, offers=[{"arrival": "2017-09-12", "nights": 2, "rooms": 5000,
                                "room_type": "A", "rate": 1.0}])
     r1 = mbms.run_model(con, "M3", tiny, scenario_name="test")
     assert r1["accepted_ids"] == [0]
@@ -222,21 +223,21 @@ def test_m3_must_accept_and_must_reject(con):
 
 def test_m3_bid_prices_nonnegative(con):
     res = mbms.run_model(con, "M3", {
-        "hotel": "H1", "start_date": "2017-08-07", "end_date": "2017-08-13",
-        "offers": [{"arrival": "2017-08-08", "nights": 3, "rooms": 15,
+        "hotel": "H1", "start_date": "2017-09-11", "end_date": "2017-09-17",
+        "offers": [{"arrival": "2017-09-12", "nights": 3, "rooms": 15,
                     "room_type": "A", "rate": 60.0}]}, scenario_name="test")
     assert all(b["bid_price"] >= 0 for b in res["bid_prices"])
 
 
 def test_m3_rejects_out_of_window_offer(con):
-    week = {"hotel": "H1", "start_date": "2017-08-07", "end_date": "2017-08-13"}
+    week = {"hotel": "H1", "start_date": "2017-09-11", "end_date": "2017-09-17"}
     with pytest.raises(ValueError, match="outside the window"):
         mbms.run_model(con, "M3", dict(week, offers=[
-            {"arrival": "2017-08-20", "nights": 2, "rooms": 10,
+            {"arrival": "2017-09-24", "nights": 2, "rooms": 10,
              "room_type": "A", "rate": 90.0}]), scenario_name="test")
     with pytest.raises(ValueError, match="end date"):
-        mbms.run_model(con, "M3", dict(week, end_date="2017-08-01", offers=[
-            {"arrival": "2017-08-02", "nights": 2, "rooms": 10,
+        mbms.run_model(con, "M3", dict(week, end_date="2017-09-05", offers=[
+            {"arrival": "2017-09-06", "nights": 2, "rooms": 10,
              "room_type": "A", "rate": 90.0}]), scenario_name="test")
 
 
@@ -330,27 +331,86 @@ def test_m2_breakeven_curve_matches_run(con):
 
 
 # ----------------------------------------------------------------------
-# M3 -- the non-group demand bound must not exceed M1's forecast
+# M3 -- valued like M2; the MILP agrees with checking every choice
 # ----------------------------------------------------------------------
-@pytest.mark.parametrize("hotel", ["H1", "H2"])
-def test_m3_demand_bound_never_exceeds_forecast(con, hotel):
-    """q_{t,m} is room-nights of type t / ALL room-nights of the month, so
-    summed over types it is the month's non-group share: at most 1, and below 1
-    wherever groups stay. A sum above 1 would let the LP sell more non-group
-    rooms than the forecast total (the earlier per-type ratio summed to ~8)."""
-    from models import m3_allocation as m3
-
-    q = m3._transient_shares(con, hotel)
-    for month in range(1, 13):
-        total = sum(v for (_, m), v in q.items() if m == month)
-        assert 0.5 < total <= 1.0 + 1e-9, (hotel, month, total)
+M3_WEEK = {"hotel": "H1", "start_date": "2017-10-09", "end_date": "2017-10-15", "offers": [
+    {"arrival": "2017-10-09", "nights": 4, "rooms": 40, "room_type": "A", "rate": 60.0},
+    {"arrival": "2017-10-10", "nights": 3, "rooms": 30, "room_type": "A", "rate": 45.0},
+    {"arrival": "2017-10-11", "nights": 3, "rooms": 50, "room_type": "D", "rate": 55.0},
+    {"arrival": "2017-10-09", "nights": 2, "rooms": 25, "room_type": "E", "rate": 20.0}]}
 
 
+def test_m3_one_group_equals_group_quote(con):
+    """EV5: a group alone in the week gets exactly the group quote's floor."""
+    import models.m2_littlewood as m2
+    for hotel, arrival, nights, rooms in [("H1", "2017-10-09", 4, 15),
+                                          ("H2", "2017-12-04", 3, 40),
+                                          ("H1", "2017-09-11", 2, 60)]:
+        start = pd.Timestamp(arrival)
+        res = mbms.run_model(con, "M3", {
+            "hotel": hotel, "start_date": arrival,
+            "end_date": (start + pd.Timedelta(days=6)).strftime("%Y-%m-%d"),
+            "offers": [{"arrival": arrival, "nights": nights, "rooms": rooms, "rate": 50.0}]},
+            scenario_name="test")
+        q = m2.run(con, {"hotel": hotel, "arrival_date": arrival, "nights": nights,
+                         "rooms": rooms, "rate": 50.0})
+        assert res["offers"][0]["min_rate"] == pytest.approx(q["floor_rate"], abs=0.01)
+        assert res["offers"][0]["pickup_share"] == pytest.approx(q["pickup_share"], abs=1e-4)
+
+
+def test_m3_milp_matches_every_choice(con):
+    """The MILP's choice is the best of all 2^n choices, valued exactly."""
+    import models.m3_allocation as m3
+    res = mbms.run_model(con, "M3", M3_WEEK, scenario_name="test")
+    best, value = m3.best_by_enumeration(con, M3_WEEK)
+    assert res["accepted_ids"] == best
+    assert res["optimal_revenue"] == pytest.approx(value, abs=1.0)
+
+
+def test_m3_left_out_group_price_is_tight(con):
+    """At its quoted price a left-out group adds nothing; one euro less, it loses."""
+    import models.m3_allocation as m3
+    res = mbms.run_model(con, "M3", M3_WEEK, scenario_name="test")
+    chosen = res["accepted_ids"]
+    base = m3._subset_value(con, M3_WEEK, chosen)
+    for i, row in enumerate(res["offers"]):
+        if row["accepted"] or row["min_rate"] is None:
+            continue
+        at = lambda r: m3._subset_value(con, dict(M3_WEEK, offers=[
+            dict(o, rate=r) if j == i else o for j, o in enumerate(M3_WEEK["offers"])]),
+            chosen + [i])
+        assert at(row["min_rate"]) >= base - 1.0
+        assert at(row["min_rate"] - 1) < base
+
+
+def test_m3_room_values(con):
+    """One room's value = month rate x the chance the night would fill;
+    nights with plenty of rooms are marked quiet."""
+    from scipy import stats as st
+    res = mbms.run_model(con, "M3", M3_WEEK, scenario_name="test")
+    C = res["capacity"]
+    sigma = m1.winning_forecaster(con, "H1")["sigma"]
+    for n in res["nights_detail"]:
+        free = C - n["group_rooms"]
+        v = n["individual_rate"] * st.norm.sf((free - n["forecast_rooms"]) / sigma)
+        assert n["room_value"] == pytest.approx(v, abs=0.1)
+        assert n["quiet"] == (n["room_value"] < 0.5)
+
+
+def test_m3_week_after_today_only(con):
+    with pytest.raises(ValueError, match="after today"):
+        mbms.run_model(con, "M3", dict(M3_WEEK, start_date="2017-08-28",
+                                       end_date="2017-09-03", offers=[
+            {"arrival": "2017-08-29", "nights": 2, "rooms": 10, "rate": 90.0}]),
+            scenario_name="test")
+
+# ----------------------------------------------------------------------
 def test_m3_sold_rooms_follow_the_forecast(con):
-    """A quiet January week must not be priced as a full house."""
+    """A quiet January week must not be priced as a full house (replay)."""
     res = mbms.run_model(con, "M3", {
         "hotel": "H1", "start_date": "2017-01-09", "end_date": "2017-01-14",
+        "pickup_override": 1.0,
         "offers": [{"arrival": "2017-01-09", "nights": 2, "rooms": 20,
                     "room_type": "A", "rate": 30}]}, scenario_name="test")
     assert res["accepted_ids"] == [0]       # empty rooms: any positive rate pays
-    assert res["bid_prices"] == []
+    assert all(n["quiet"] for n in res["nights_detail"])
