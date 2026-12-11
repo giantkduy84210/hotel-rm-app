@@ -679,7 +679,7 @@ def _arrival_share(con, hotel: str, first: str, last: str, cutoff: int = 7):
 
 # ─── GET /api/overview/{hotel} ───────────────────────────────
 @app.get("/api/overview/{hotel}")
-def overview(hotel: str):
+def overview(hotel: str, full_from: float = 95):
     """The revenue manager's morning view, three questions only:
     1. last month against the same month a year earlier;
     2. the coming four weeks: how many nights will be full or busy;
@@ -690,7 +690,8 @@ def overview(hotel: str):
     if hotel not in ("H1", "H2"):
         raise HTTPException(404, f"unknown hotel {hotel}")
     today = m2.SIM_TODAY
-    nights = coming_nights(hotel, days=28)["nights"]
+    _cn = coming_nights(hotel, days=28)
+    nights, coming_cap = _cn["nights"], _cn["capacity"]
     con = get_db()
     try:
         def month_kpi(y, mth):
@@ -719,8 +720,8 @@ def overview(hotel: str):
             full = con.execute("""
                 SELECT COUNT(*) FROM v_daily_hotel v JOIN dim_hotel h USING (HotelKey)
                 JOIN dim_date dd USING (DateKey)
-                WHERE h.HotelCode = ? AND dd.Year = ? AND dd.Month = ? AND v.Occupancy >= 0.95""",
-                [hotel, y0, mth]).fetchone()[0]
+                WHERE h.HotelCode = ? AND dd.Year = ? AND dd.Month = ? AND v.Occupancy >= ?""",
+                [hotel, y0, mth, full_from / 100.0 - 1e-9]).fetchone()[0]
             p = m4.showup_probability(con, hotel, mth, 7)["p"]
             ahead.append({"month": f"{d.year:04d}-{mth:02d}", "last_year": kpi,
                           "group_pct": round(100 * g[0] / g[1], 1) if g and g[1] else None,
@@ -742,7 +743,10 @@ def overview(hotel: str):
                        "full": sum(n["level"] == "busy" for n in nights),
                        "busy": sum(n["level"] == "normal" for n in nights),
                        "quiet": sum(n["level"] == "quiet" for n in nights),
-                       "first_full": next((n["date"] for n in nights if n["level"] == "busy"), None)},
+                       "first_full": next((n["date"] for n in nights if n["level"] == "busy"), None),
+                       "strip": [{"date": n["date"], "level": n["level"], "rooms": n["rooms_expected"]}
+                                 for n in nights],
+                       "capacity": int(coming_cap)},
             "months_ahead": ahead}
 
 
