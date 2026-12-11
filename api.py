@@ -982,11 +982,27 @@ def add_decision(req: DecisionIn):
         raise HTTPException(422, "Nothing to save.")
     with _state_lock:
         state = _load_state()
+        # saving the same answer twice keeps one entry
+        for d in state["decisions"]:
+            if d["hotel"] == req.hotel and d["screen"] == req.screen and d["summary"] == req.summary:
+                return d
         row = {"id": _new_id(state), **req.model_dump(),
                "saved_at": pd.Timestamp.now().isoformat(timespec="seconds")}
         state["decisions"].append(row)
         _save_state(state)
     return row
+
+
+@app.delete("/api/decisions/{decision_id}")
+def delete_decision(decision_id: int):
+    with _state_lock:
+        state = _load_state()
+        kept = [d for d in state["decisions"] if d["id"] != decision_id]
+        if len(kept) == len(state["decisions"]):
+            raise HTTPException(404, "No such decision.")
+        state["decisions"] = kept
+        _save_state(state)
+    return {"deleted": decision_id}
 
 
 class RunRequest(BaseModel):
