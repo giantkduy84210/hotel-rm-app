@@ -160,6 +160,8 @@ def sensitivity_levels(occ0: float, adr0: float, e: float, target: float,
 def run(con, params: dict) -> dict:
     hotel = params["hotel"]
     month = int(params["month"])
+    from models.m2_littlewood import check_future_month
+    check_future_month(month, params.get("year"))
     e = float(params.get("elasticity") or -0.5)
     uplift = float(params.get("target_uplift") or 0.15)
     basis = params.get("baseline") or "last_year"

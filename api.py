@@ -625,6 +625,15 @@ def monthly_summary(hotel: str):
     return {"rows": out}
 
 
+# ─── GET /api/today ──────────────────────────────────────────
+@app.get("/api/today")
+def today():
+    """'Today' in the app: the last night in the records. Decisions plan
+    from the day after it."""
+    return {"today": m2.SIM_TODAY.strftime("%Y-%m-%d"),
+            "first_plan_day": (m2.SIM_TODAY + pd.Timedelta(days=1)).strftime("%Y-%m-%d")}
+
+
 # ─── GET /api/m2/defaults/{hotel} ────────────────────────────
 @app.get("/api/m2/defaults/{hotel}")
 def m2_defaults(hotel: str, date: str):

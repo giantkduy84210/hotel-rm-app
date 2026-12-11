@@ -96,6 +96,8 @@ def optimal_booking_limit(C: int, p: float, r: float, c_w: float,
 def run(con, params: dict) -> dict:
     hotel = params["hotel"]
     month = int(params["month"])
+    from models.m2_littlewood import check_future_month
+    check_future_month(month, params.get("year"))
     h = int(params.get("cutoff") or 7)
     cw_mult = float(params.get("walk_cost_multiple") or 1.5)
     service_cost = float(params.get("service_cost") or 0.0)

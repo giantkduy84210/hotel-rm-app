@@ -45,6 +45,17 @@ MAX_AHEAD = 120                              # forecast horizon (nights after to
 QUIET_ROOMS = 1.0   # a night is "quiet" when the block costs < 1 individual room
 
 
+def check_future_month(month: int, year) -> None:
+    """A plan is for a month after today (Q7); month-of-year runs without a
+    year stay allowed for evaluation."""
+    if year is None:
+        return
+    today = SIM_TODAY
+    if (int(year), int(month)) <= (today.year, today.month):
+        raise ValueError(
+            f"Pick a month after today ({today:%d %b %Y}).")
+
+
 def month_inputs(con, hotel: str, month: int) -> tuple[float, float]:
     """(p_H, non-group share) of one month-of-year, pooled over the window.
 
@@ -256,7 +267,7 @@ def run(con, params: dict) -> dict:
         if arrival_ts <= SIM_TODAY:
             # a quote is for a stay that has not happened yet (Q7)
             raise ValueError(
-                f"Pick an arrival date after today ({SIM_TODAY:%Y-%m-%d}).")
+                f"Pick an arrival date after today ({SIM_TODAY:%d %b %Y}).")
         pk = group_pickup(con, hotel, int((arrival_ts - SIM_TODAY).days))
         pickup = pk["share"]
 

@@ -97,7 +97,7 @@ def run(con, params: dict) -> dict:
         raise ValueError("Add at least one offer before optimising the week.")
     if start <= m2.SIM_TODAY and pickup_override is None:
         raise ValueError(
-            f"Pick a week that starts after today ({m2.SIM_TODAY:%Y-%m-%d}).")
+            f"Pick a week that starts after today ({m2.SIM_TODAY:%d %b %Y}).")
     for i, o in enumerate(offers):
         arrival = pd.Timestamp(o["arrival"])
         if not (start <= arrival <= end):

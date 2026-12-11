@@ -254,6 +254,7 @@ CATALOG = [
         "params_schema": {
             "hotel": {"type": "str", "values": ["H1", "H2"], "required": True},
             "month": {"type": "int", "min": 1, "max": 12, "required": True},
+            "year": {"type": "int", "min": 2015, "max": 2030, "default": None},
             "service_cost": {"type": "float", "min": 0, "max": 1000, "default": 0},
             "cutoff": {"type": "int", "min": 1, "max": 30, "default": 7},
             "showup_override": {"type": "float", "min": 0.05, "max": 1.0, "default": None},
@@ -296,6 +297,7 @@ CATALOG = [
         "params_schema": {
             "hotel": {"type": "str", "values": ["H1", "H2"], "required": True},
             "month": {"type": "int", "min": 1, "max": 12, "required": True},
+            "year": {"type": "int", "min": 2015, "max": 2030, "default": None},
             "elasticity": {"type": "float", "min": -0.99, "max": -0.01, "default": -0.5},
             "target_uplift": {"type": "float", "min": 0.01, "max": 2.0, "default": 0.15},
             "baseline": {"type": "str", "values": ["last_year", "pooled"], "default": "last_year"},

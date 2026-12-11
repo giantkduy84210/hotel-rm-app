@@ -350,3 +350,35 @@ def test_version_history_covers_every_current_version(con):
         "SELECT model_id, version FROM model_version_history").fetchall()}
     assert all((m, v) in hist for m, v in current.items())
     assert current["M2"] == "1.1"
+
+
+
+@pytest.mark.parametrize("model_id,params", [
+    ("M2", {"hotel": "H1", "arrival_date": "2017-08-31", "nights": 2, "rooms": 10}),
+    ("M3", {"hotel": "H1", "start_date": "2017-08-30", "end_date": "2017-09-03",
+            "offers": [{"arrival": "2017-08-31", "nights": 2, "rooms": 10, "rate": 90.0}]}),
+    ("M4", {"hotel": "H1", "month": 8, "year": 2017}),
+    ("M5", {"hotel": "H1", "month": 7, "year": 2017}),
+])
+def test_decisions_refuse_the_past(con, model_id, params):
+    """Q7: every decision is for after today (31 Aug 2017)."""
+    with pytest.raises(ValueError, match="after today"):
+        mbms.run_model(con, model_id, params, scenario_name="contract")
+
+
+def test_decisions_accept_the_next_month(con):
+    assert mbms.run_model(con, "M4", {"hotel": "H1", "month": 9, "year": 2017},
+                          scenario_name="contract")["B_star"] > 0
+    assert mbms.run_model(con, "M5", {"hotel": "H1", "month": 9, "year": 2017},
+                          scenario_name="contract")["scenarios"]
+
+
+def test_today_endpoint_matches_the_web_constant():
+    from pathlib import Path
+    from fastapi.testclient import TestClient
+    import api
+    web = Path(__file__).resolve().parents[2] / "hotel-rm-web" / "src" / "lib" / "today.ts"
+    body = TestClient(api.app).get("/api/today").json()
+    assert body["today"] == "2017-08-31"
+    if web.exists():
+        assert f'TODAY = "{body["today"]}"' in web.read_text()
