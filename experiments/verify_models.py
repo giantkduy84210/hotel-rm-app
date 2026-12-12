@@ -98,7 +98,7 @@ def main():
     add("Decision models: M2", "Reject: Delta = -EUR 1,017; lowest rate EUR 113.56 (15 Aug 2016)",
         f"9 Oct 2017, 15 rooms x 4 nights at EUR 60: lowest rate EUR {q['floor_rate']:.2f}, "
         f"{q['max_rooms_at_rate']} rooms fit ({ms2} ms)", "M2 1.1 run", same=False)
-    w, ms3 = timed(con, "M3", {"hotel": "H1", "start_date": "2017-10-09", "end_date": "2017-10-15",
+    w, ms3 = timed(con, "M3", {"hotel": "H1", "start_date": "2017-10-09", "end_date": "2017-10-13",
                                "offers": [
                                    {"arrival": "2017-10-09", "nights": 4, "rooms": 40, "room_type": "A", "rate": 60},
                                    {"arrival": "2017-10-10", "nights": 3, "rooms": 30, "room_type": "A", "rate": 45},
@@ -150,7 +150,7 @@ def main():
     # run time per model: median of 7 runs after one warm-up (depends on the machine)
     cases = {"M1": {"hotel": "H1", "horizon": 28},
              "M2": {"hotel": "H1", "arrival_date": "2017-10-09", "nights": 4, "rooms": 15, "rate": 60},
-             "M3": {"hotel": "H1", "start_date": "2017-10-09", "end_date": "2017-10-15",
+             "M3": {"hotel": "H1", "start_date": "2017-10-09", "end_date": "2017-10-13",
                     "offers": [{"arrival": "2017-10-09", "nights": 4, "rooms": 40, "rate": 60},
                                {"arrival": "2017-10-11", "nights": 3, "rooms": 50, "rate": 55}]},
              "M4": {"hotel": "H1", "month": 9, "year": 2017},
